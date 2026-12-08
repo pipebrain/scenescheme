@@ -1,0 +1,316 @@
+<img src="public/logo.svg" width="72" height="72" alt="SceneScheme logo: a room corner, one wall still scan points">
+
+# SceneScheme
+
+Turn an iPhone LiDAR room scan into a simple, exportable 3D scene, right in the browser.
+Everything runs locally: your scans never leave your machine.
+
+**[▶ Open SceneScheme](https://pipebrain.github.io/scenescheme/)** in a desktop browser (Chrome, Edge or
+Safari with WebGPU; others fall back to WebGL2). The hosted app is the same static site: scans you open
+there are read in your browser and stored only in that browser, never uploaded.
+
+MIT licensed. Built with three.js (WebGPU renderer, WebGL2 fallback), Svelte 5, TypeScript,
+Vite, and a Rust → WebAssembly module (`wasm/scan-core`) for point cloud processing.
+
+![SceneScheme with the synthetic sample room: a traced room over its point cloud in the 3D view](docs/screenshot.jpg)
+
+**v0.1.0 alpha.** See [CHANGELOG.md](CHANGELOG.md).
+
+## Status
+
+**Phase 1, scan viewer:** import `.ply` (ASCII or binary, point cloud or mesh export, Y-up or
+Z-up); voxel downsampling and room analysis in WASM (floor, ceiling, wall angle); the scan is
+squared to its walls with the floor at y = 0; dollhouse section cut; orbit view.
+
+**Phase 2, room shells:**
+
+- Plan view (top-down, orthographic) with a wall density map from WASM as a tracing underlay
+- Room tool (`R`): click corners; snaps to detected walls, other corners and their x/z;
+  segments stay square unless Shift; Alt turns snapping off; live dimensions
+- Auto room: the rectangle of detected walls that the scan covers best (so furniture and glimpses
+  of the next room through a doorway don't widen it), plus door/window detection
+- Select tool (`V`): drag corners, walls (push/pull) or whole rooms; double-click a wall to add a
+  corner; Alt-click a corner to remove it
+- Door (`D`) and window (`W`) tools; openings drag along their wall; detect doors and windows from
+  gaps in the scan (WASM)
+- Parametric walls with mitred corners and real openings, floor, ceiling, window glass
+- Undo/redo (`⌘Z` / `⇧⌘Z`), autosave of the project and the scan in the browser, save/open
+  project files (`.scan2scene.json`, or a `.scan2scene` zip once a project has photos)
+- Project files don't hold the scan itself (it can be large). Opened in a browser that doesn't have
+  it, the scan shows as *not loaded · Locate file…* in the Scans panel, with a notice over the
+  view: click either and pick the scan file, whatever it's called now, and it goes back in its
+  place, the rooms lined up as before. *Add a scan…* also re-attaches a file with the same
+  contents or the same name. The project keeps each scan's size and a hash, so picking a
+  different file asks first
+- *Stored here* (Project panel): what this browser keeps for the project, by kind (scans, wall
+  photos, material photos, feature pictures, relief maps, your models), and what nothing uses any
+  more (images and scans left by removed photos, features or materials, or by a project opened
+  over this one): *Free* deletes those, never anything the project or its undo history uses. If
+  the browser may clear the site's storage when the disk runs low, it says so, and *Keep it* asks
+  it not to
+
+**Phase 3, export:**
+
+- GLB (glTF binary), glTF (JSON) and OBJ; metres, Y up, opens directly in Blender, Godot, Unity
+- Named nodes per room (walls, floor, ceiling, glass) with PBR materials and world-space UVs
+  (1 unit = 1 m) for tiling textures
+- Room and opening parameters in glTF `extras` (custom properties in Blender)
+- Optional empties at every door and window (local +X along the wall, +Z into the room) for
+  placing models, and optionally the scan as a coloured point cloud
+- Exports pass the Khronos glTF validator: `node scripts/validate-export.mjs file.glb`
+
+**Phase 4, objects:**
+
+- Model library (`M`): 18 bundled CC0 household models from [Poly Haven](https://polyhaven.com/models)
+  (seating, tables, bedroom, storage, electronics, lighting, decor), plus your own `.glb` uploads
+  (stored in this browser; drop a `.glb` on the page to add one)
+- Click a model, then click in the 3D or plan view to place it on the floor or on top of another
+  model; `Q` / `E` rotate it 15° before placing; Shift-click places several
+- Click a model to select it; drag it to slide it across the floor or onto other models, or use the
+  gizmo and keys described under *3D handles* below
+- Model panel: exact position, rotation, scale or real-world size, keep proportions, duplicate
+  (`⌘D`), drop to floor, delete; every model shows its author and licence
+- Placed models are exported as named nodes (asset id, author, licence in `extras`) with their
+  meshes and PBR textures (JPEG kept as JPEG); duplicates share mesh data
+
+**Phase 5, connected rooms:**
+
+- Several scans per project (scan each room on its own): every scan is squared to its walls and
+  set down beside the model, and keeps its own placement; the Scans list switches the one the room
+  analysis and Auto room work on
+- Portals: select a door and choose *Connect to* a door in another room. That room, its scan,
+  everything already joined to it and the models standing in it turn and slide so the two doors
+  meet, one wall thickness apart
+- Room graph panel: the rooms as a mini plan with their connections; flags connections whose
+  doors were edited out of line, with *Re-align* and *Unlink*
+- Rooms move as groups: Shift-drag a room, or *Turn 90°*, to move it with its scan, connected
+  rooms and models (a plain drag still adjusts just the room over its scan)
+- Shared walls: back-to-back walls are built once (by the taller room) with both rooms'
+  openings cut through, and doorways get floor across the wall thickness
+- Export: rooms list their scan and `connectedTo`; each portal is an empty in the middle of the
+  doorway (local +Z from room a into room b); the root's `graph` lists rooms and portals
+- Projects from earlier versions open as before (their one scan becomes the first scan)
+
+**Phase 6, play:**
+
+- *Play ▶* (or `Enter` with the Select tool) walks you through the model with rigid-body physics
+  ([Rapier](https://rapier.rs)): walls, ceilings and window glass are solid, doorways are real
+  openings, so you can walk from room to room
+- A 1.7 m capsule player with Rapier's character controller: climbs low steps, slides along walls,
+  jumps; first person at eye height (1.6 m) or third person (`C`) with the camera pulled in so walls
+  don't block the view
+- Models are dynamic convex hulls: walk into them or click to push them; light things fly, heavy
+  ones barely budge. The crosshair names what you're aiming at and its mass
+- Mass is estimated from the kind of model and its size (sofa ≈ 39 kg, coffee table ≈ 25 kg,
+  vase ≈ 2 kg); override it in the Model panel, or tick *Fixed in place* so it can't move. Both are
+  saved with the project and exported in each model's `extras` (`mass`, `fixed`)
+- `Esc` stops and puts every model back; `Enter` stops and keeps where they ended up (one undo puts
+  them back)
+- Models placed overlapping each other are eased apart before play starts rather than flung
+- Rapier (≈ 1.7 MB gzipped) only downloads the first time you press Play
+
+**Phase 7, polish:**
+
+- Room colours from the scan: *From scan* in the Room panel takes the walls', floor's and ceiling's
+  colours from the scan points lying on them (the median, so pictures, sockets and furniture in
+  front don't skew it); *Auto room* does it by itself. Change any of them with the colour pickers,
+  or go back to the defaults. Where two rooms share a wall, each side has its own room's colour
+- Colours are saved with the project and exported as per-room materials (and in each room's
+  `extras` as `colors`), so they open in Blender as they look in the app
+- Shadows from a high key light (walls and models cast them, ceilings don't, so light reaches the
+  rooms in the 3D view and in play), soft environment lighting for reflections on wood, metal and
+  gloss, and tone mapping so bright walls don't clip to white. *Shadows* in the toolbar turns them
+  off on slow machines
+- Video recording: *● Rec* in the toolbar, or *● Record* / `V` in play mode, records the 3D view
+  (not the panels) and saves an MP4 when you stop (WebM in browsers that can't record MP4)
+- Mesh scans: `.glb` / `.gltf` exports (textured meshes, as most LiDAR apps produce) load as scans
+  too. The mesh is turned into an even point cloud coloured from its textures, so analysis, *Auto
+  room* and *From scan* colours work the same as with PLY. A small `.glb` dropped on the page is
+  still a model to place; one the size of a room is taken as a scan
+
+Not yet: picking things up and carrying them, stairs between floors, see-through portals.
+
+**3D handles (Blender-style):**
+
+- A tool strip on the left of the view picks the gizmo a selected model shows: *Select* (none),
+  *Move* (red / green / blue arrows, plane squares, a white circle to move in the view plane),
+  *Rotate* (axis rings, a white ring about the view, and a trackball inside), *Scale* (box-tipped
+  axes, planes, the outer ring for uniform) or *Transform* (all three)
+- Blender's keys work on whatever is selected, without the gizmo: `G` move, `R` rotate (`R R`
+  trackball), `S` scale; then `X` / `Y` / `Z` lock an axis (again: the model's own axis; `Shift`
+  with it: the plane without that axis), type a number for an exact value (`G Y 0.5`, `R Z 90`,
+  `S 1.5`), `Enter` or click to finish, `Esc` or right-click to cancel. `Shift` gives fine control,
+  `Ctrl` turns snapping off (or on) for the move. The numbers show in the status line as you go
+- Header: *Global* / *Local* axes, *Snap* and its steps (1 cm · 5° · 1%, 5 cm · 15° · 5%, 10 cm ·
+  45° · 10%)
+- Axes and numbers are Blender's (Z up): the gizmo's colours, the `X` / `Y` / `Z` keys and the
+  Model panel's Location / Rotation / Scale / Dimensions read the same as in Blender after export
+- In the 3D view, click a wall to select its room: drag the white corners along the floor, the blue
+  handle on a wall to push it in or out, or the cone above the room to set its height
+- Click a door or window in the 3D view to select it: its frame's side edges set the width (`Alt`:
+  both sides at once), the top the height, the bottom a window's sill, and the middle slides it
+  along the wall, past a corner onto the next wall. The distances to both corners show while you
+  work. In the plan view, drag an opening's ends to resize it
+- `G` / `S` work on openings (slide, resize) and `G` / `R` on rooms (move, turn); `Alt+R` and
+  `Alt+S` reset a model's rotation and size, `Alt+G` puts it back on the floor
+- `Shift+A` opens an Add menu (Room, Door, Window, Model) at the pointer; the room tool is there
+  now that `R` rotates
+
+**Wall view and photos on walls:**
+
+- *Wall* in the toolbar, or double-click a wall in the 3D view, looks straight at a wall
+  (orthographic). Only the scan near the wall shows (*Depth*: 5–150 cm in front of it), so
+  furniture further into the room doesn't hide it. A mesh scan shows its own textured triangles
+  here, much sharper than points; a PLY shows its points. `[` / `]` or ‹ › step round the walls,
+  `Esc` goes back to 3D
+- A 10 cm grid with rulers along the bottom and side; *Behind: density* shows how much scan lies
+  on the wall, so doors and windows read as empty rectangles
+- Doors and windows: click one to edit it with the same handles as in 3D. Dragging a side snaps
+  it to the frame in the scan (the sharpest change in coverage nearby; `Ctrl` turns it off). The
+  scan's suggestions show faint and dashed (*Suggestions*): click one to add it. `D` / `W` then a
+  click add a door or window where you click
+- *Photos*: add a photo of the wall (or of a rectangle you draw on it), then drag four pins onto
+  the matching corners in the photo. The wall shows it straightened (a perspective correction,
+  computed per pixel, so straight lines stay straight) and updates as you drag. A loupe magnifies
+  the pin you're placing; `Shift` drags finely and the arrow keys nudge by a pixel. *Opacity*
+  helps line it up with the scan; *Even light* divides out large-scale light falloff
+- Photos are separate thin meshes 1 mm in front of the wall, with holes at doors and windows; the
+  wall itself doesn't change. They show in the 3D view and in play too, lit and shadowed like
+  the wall (a rough, matte material, the same as in the export); in the wall view they're unlit
+  and drawn over the scan so you can line them up
+- Photos are turned upright, shrunk to at most 4096 px and re-encoded as JPEG when added, which
+  also drops their metadata (camera, GPS position, time). They stay in this browser, and go into
+  saved `.scan2scene` files (a zip with `project.json` and `images/`)
+- Export (glTF): each photo is baked into a flat JPEG at about 2 mm per pixel and exported as its
+  own mesh and material, named like `Room 1 Wall 1 Photo`, with its rectangle and pins in
+  `extras`. The export panel lists the photos with a checkbox each, so you choose what goes into
+  the file
+
+**The scan in 3D and on the model:**
+
+- *Show scan* (Scans panel, or the *Scan:* menu in the 3D view's toolbar and the play bar):
+  *Points*, *Textured mesh* or *Hidden*. One setting for 3D and play: play starts with what 3D
+  shows, and a change in play stays when you stop. A
+  mesh scan (.glb) can show its own textured triangles, unlit, with the section cut. With *Model:
+  hidden* and *Textured mesh*, play lets you walk through the scan itself (the walls stay solid)
+- *Scan texture on surfaces* (Room panel) copies the scan's colours onto the room's walls, floor
+  and ceiling. Each surface is drawn face-on from the mesh scan, keeping only what is within 6 cm
+  in front of it and 8 cm behind, so pictures, skirting, sockets and rugs stay while most furniture
+  doesn't; what furniture hid is filled in from around it. About 0.25 s a room, redone shortly
+  after the room or the scan changes. At 5 mm per pixel it's as sharp as the scan's own texture
+  (phone scans: blurry close up)
+- The textures are thin meshes just in front of each surface, lit and shadowed like the walls and
+  behind any photos, so a photo replaces them where it covers. They aren't stored: only the
+  setting is saved, and the textures are rebuilt from the scan, which must be loaded in this
+  browser. Furniture standing against a wall (a sideboard, a plant) can get painted onto it
+- Export (glTF): one mesh and JPEG per surface, named like `Room 1 Wall 1 Scan Texture`, with
+  `extras` saying which surface and how much of it was scanned (*Scan textures* in the export
+  panel)
+
+**Tiling materials:**
+
+- *Materials* in the sidebar: *From photo…* (a photo of a floor, tiles, a brick wall; at an angle is
+  fine) or *From scan…* (a face-on capture of a floor, wall or ceiling from the mesh scan). Drag the
+  four pins onto the corners of **one tile**: a clean patch, a whole number of planks or tiles
+  across and along, corner to corner. Same pin editor and loupe as wall photos
+- *Tile size*: type it, or *Measure…*: click two points on the tile a known distance apart and
+  give the distance. Captures from the scan know their scale, so their size follows the pins
+- The tile is straightened, its light evened out (*Even light*), and its edges blended into what
+  continues past the opposite edges (*Edge blend*), so it repeats without seams even when the
+  pins are a little off. *Repeat 3 × 3* shows it tiled, with *Seams* marking the tile edges
+- Lay it from the material (*Put on Room 1: Floor / Walls / Ceiling*) or in the Room panel's
+  *Materials* (floor, walls, ceiling), each with a *Turn* (⟲ 90°) and a *Shift* in cm. One wall
+  can have its own material, or none, in the wall view's panel
+- A material goes over the room's colour and replaces the scan texture on that surface; photos go
+  over materials. Materials are saved with the project; their images go into `.scan2scene` files
+- Export (glTF): a mesh per surface (`Room 1 Floor Oak`) just in front of it, with a repeating
+  JPEG tile (up to 2048 px) and UVs counted in tiles, so Blender, Godot and Unity lay it at the
+  same size and direction. `extras` hold the tile size, turn and shift
+
+**Feature planes** (a fireplace, a framed picture, a mirror, a tabletop, a TV):
+
+- *Features* in the sidebar, *On a wall…* (or `Shift+A`, *Feature on a wall*): drag a rectangle
+  on a wall, in the wall view or straight onto any wall in 3D. How far it stands out is measured
+  in the scan (the distance most scan points over it are at; under 2.5 cm counts as flat), and
+  its picture is captured face-on from the mesh scan, so a fireplace or a picture takes one drag
+- Its own picture: *Capture from scan* (again, after resizing), or *Photo…* with the same pin
+  editor as wall photos (drag the pins onto the feature's corners in the photo), *Even light*
+- *Stands out* turns it into a box: the picture on the front, a blurred copy of its edge along the
+  sides. *Shape*: rectangle, arch (round top) or oval
+- On a wall: drag its edges to resize it and its middle to slide it (3D and wall view), or `G` /
+  `S` (`S`, `Z` sets how far it stands out), or type the numbers in its panel
+- *Free plane* (or `Shift+A`, *Free plane*): free-standing where the 3D view looks, moved, turned
+  and resized with the gizmo or `G` / `R` / `S` like a model; *Lay flat* for a tabletop. *Thickness*
+  makes it a slab
+- *Relief* (needs a mesh scan): *Capture relief from scan* measures the scan's shape face-on over
+  the front (5 mm grid; bricks, panels, a frame's moulding). It's levelled to the front's main
+  surface and kept within ±8 cm of it (a deeper recess, like a firebox, is clipped). Shown as a
+  normal map under the sun; *Strength* scales it. *Real geometry* (rectangles) makes the front a
+  displaced 1 cm grid instead. The scan's triangles are about 1 cm, so finer detail isn't there.
+  Capture it again after resizing (the panel says when it's stretched)
+- Features stand in front of photos, materials and scan textures; ones standing out 2 cm or more
+  are solid in play
+- Export: each feature is its own object (`Feature 1`), its origin at the middle of its front,
+  wall features under their room, free ones at the top level; `extras` `type: "feature"` with its
+  wall and rectangle (or size), depth and shape; its picture as a JPEG (up to 2048 px). Relief as
+  a glTF normal map (PNG; Blender sets up the Normal Map node), or with *Real geometry* as the
+  displaced front itself (`extras` `relief: "normalMap"` or `"geometry"`). Height maps are kept in
+  the project file (16-bit PNG), not the export
+
+### Keys
+
+`V` select · `Shift+A` add (Room, Door, Window, Model, Feature on a wall, Free plane) · `D` door · `W` window · `M` models ·
+`P` plan/3D · `F` frame · `Delete` remove · `Enter` finish room · `Backspace` remove last corner ·
+`Esc` cancel · wall view: `[` / `]` previous / next wall, `Esc` back to 3D
+
+With something selected: `G` move · `R` rotate · `S` scale, then `X` / `Y` / `Z` and a number ·
+`⌘D` duplicate a model or feature. While placing: `Q` / `E` rotate.
+
+Playing: `W A S D` / arrows move · `Shift` run · `Space` jump · mouse (after *Capture mouse*, where the browser allows it; otherwise
+drag) to look · click to push · `C` first/third person · `R` respawn · `Esc` stop and reset ·
+`Enter` stop and keep · `V` start/stop recording.
+
+Try it without a phone: load *Sample room*, then *Sample kitchen* (scanned separately,
+at another angle), press *Auto room* for each, select the kitchen's door and connect it to the
+living room's door. Place a few models, then press *Play ▶* and walk through the doorway. The
+two samples are painted differently (cream and wood, sage and tile), so *Auto room* colours them
+differently too.
+
+## Getting a scan from your iPhone
+
+Use a LiDAR scanning app that exports PLY or GLB, for example *3D Scanner App* (export → Point
+Cloud → PLY, or the textured GLB) or *Scaniverse*. AirDrop the file to your Mac and drop it onto
+the page.
+
+## Credits
+
+Bundled models are from [Poly Haven](https://polyhaven.com), released under
+[CC0](https://creativecommons.org/publicdomain/zero/1.0/) (public domain); authors are listed in
+`public/assets/polyhaven/catalog.json` and shown in the app. `npm run assets` downloads them
+again from the Poly Haven API.
+
+Physics: [Rapier](https://rapier.rs) by Dimforge (`@dimforge/rapier3d-compat`, Apache-2.0).
+
+The UI follows [Material 3](https://m3.material.io). Its colour tokens are generated from one brand
+colour with Google's [material-color-utilities](https://github.com/material-foundation/material-color-utilities)
+(Apache-2.0, a dev dependency only: nothing from it ships in the app). The app uses system fonts and loads
+nothing from the network.
+
+## Development
+
+Requires Node 20+ and Rust (with `wasm32-unknown-unknown` and `wasm-pack`).
+
+```bash
+npm install
+npm run wasm      # build the Rust module into src/wasm/scan-core
+npm run sample    # regenerate the synthetic scans in public/samples
+npm run dev
+```
+
+`npm run test:wasm` runs the Rust unit tests; `npm run check` type-checks; `npm run build`
+produces a static site in `dist/` (any static host works; WebGPU needs HTTPS or localhost). Pushes to
+`main` build and deploy it to GitHub Pages (`.github/workflows/pages.yml`); set `BASE_PATH` when
+hosting under a subpath.
+
+`node scripts/make-theme.mjs` regenerates `src/theme.css` (Material 3 tokens) from the seed colour
+at its top; `node scripts/make-logo.mjs` redraws `public/logo.svg` and `public/favicon.svg`.

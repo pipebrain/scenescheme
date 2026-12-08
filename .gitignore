@@ -1,0 +1,39 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+*.local
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Rust build output
+wasm/scan-core/target/
+
+# dev-only export checks
+.dev-exports/
+
+# copied from three.js by scripts/vendor-decoders.mjs
+public/libs/
+
+# Private: real scans and saved projects stay on this machine
+point-clouds-raw/
+projects/
+*.scan2scene
+*.scan2scene.json

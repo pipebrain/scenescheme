@@ -1,0 +1,313 @@
+{
+  "source": "Poly Haven",
+  "license": "CC0-1.0",
+  "assets": [
+    {
+      "id": "polyhaven:Sofa_01",
+      "name": "Sofa",
+      "category": "seating",
+      "url": "assets/polyhaven/Sofa_01/Sofa_01.gltf",
+      "thumb": "assets/polyhaven/Sofa_01/thumb.webp",
+      "dimensions": [
+        1.571,
+        0.658,
+        0.797
+      ],
+      "license": "CC0-1.0",
+      "authors": [
+        "Kirill Sannikov"
+      ],
+      "source": "https://polyhaven.com/a/Sofa_01"
+    },
+    {
+      "id": "polyhaven:ArmChair_01",
+      "name": "Armchair",
+      "category": "seating",
+      "url": "assets/polyhaven/ArmChair_01/ArmChair_01.gltf",
+      "thumb": "assets/polyhaven/ArmChair_01/thumb.webp",
+      "dimensions": [
+        0.848,
+        0.766,
+        1.065
+      ],
+      "license": "CC0-1.0",
+      "authors": [
+        "Kirill Sannikov"
+      ],
+      "source": "https://polyhaven.com/a/ArmChair_01"
+    },
+    {
+      "id": "polyhaven:Ottoman_01",
+      "name": "Ottoman",
+      "category": "seating",
+      "url": "assets/polyhaven/Ottoman_01/Ottoman_01.gltf",
+      "thumb": "assets/polyhaven/Ottoman_01/thumb.webp",
+      "dimensions": [
+        0.885,
+        0.621,
+        0.624
+      ],
+      "license": "CC0-1.0",
+      "authors": [
+        "Caspian Fortune"
+      ],
+      "source": "https://polyhaven.com/a/Ottoman_01"
+    },
+    {
+      "id": "polyhaven:dining_chair_02",
+      "name": "Dining chair",
+      "category": "seating",
+      "url": "assets/polyhaven/dining_chair_02/dining_chair_02.gltf",
+      "thumb": "assets/polyhaven/dining_chair_02/thumb.webp",
+      "dimensions": [
+        0.434,
+        0.576,
+        0.973
+      ],
+      "license": "CC0-1.0",
+      "authors": [
+        "James Ray Cock"
+      ],
+      "source": "https://polyhaven.com/a/dining_chair_02"
+    },
+    {
+      "id": "polyhaven:WoodenChair_01",
+      "name": "Wooden chair",
+      "category": "seating",
+      "url": "assets/polyhaven/WoodenChair_01/WoodenChair_01.gltf",
+      "thumb": "assets/polyhaven/WoodenChair_01/thumb.webp",
+      "dimensions": [
+        0.688,
+        0.658,
+        2.274
+      ],
+      "license": "CC0-1.0",
+      "authors": [
+        "Jake Mobley"
+      ],
+      "source": "https://polyhaven.com/a/WoodenChair_01"
+    },
+    {
+      "id": "polyhaven:CoffeeTable_01",
+      "name": "Coffee table",
+      "category": "tables",
+      "url": "assets/polyhaven/CoffeeTable_01/CoffeeTable_01.gltf",
+      "thumb": "assets/polyhaven/CoffeeTable_01/thumb.webp",
+      "dimensions": [
+        1.54,
+        0.973,
+        0.523
+      ],
+      "license": "CC0-1.0",
+      "authors": [
+        "Fernando Quinn"
+      ],
+      "source": "https://polyhaven.com/a/CoffeeTable_01"
+    },
+    {
+      "id": "polyhaven:dining_table",
+      "name": "Dining table",
+      "category": "tables",
+      "url": "assets/polyhaven/dining_table/dining_table.gltf",
+      "thumb": "assets/polyhaven/dining_table/thumb.webp",
+      "dimensions": [
+        2.256,
+        1.39,
+        0.877
+      ],
+      "license": "CC0-1.0",
+      "authors": [
+        "Aron Łyczek"
+      ],
+      "source": "https://polyhaven.com/a/dining_table"
+    },
+    {
+      "id": "polyhaven:side_table_01",
+      "name": "Side table",
+      "category": "tables",
+      "url": "assets/polyhaven/side_table_01/side_table_01.gltf",
+      "thumb": "assets/polyhaven/side_table_01/thumb.webp",
+      "dimensions": [
+        0.55,
+        0.45,
+        0.551
+      ],
+      "license": "CC0-1.0",
+      "authors": [
+        "James Ray Cock"
+      ],
+      "source": "https://polyhaven.com/a/side_table_01"
+    },
+    {
+      "id": "polyhaven:ClassicNightstand_01",
+      "name": "Nightstand",
+      "category": "tables",
+      "url": "assets/polyhaven/ClassicNightstand_01/ClassicNightstand_01.gltf",
+      "thumb": "assets/polyhaven/ClassicNightstand_01/thumb.webp",
+      "dimensions": [
+        0.568,
+        0.424,
+        0.7
+      ],
+      "license": "CC0-1.0",
+      "authors": [
+        "Kirill Sannikov"
+      ],
+      "source": "https://polyhaven.com/a/ClassicNightstand_01"
+    },
+    {
+      "id": "polyhaven:old_bed_frame",
+      "name": "Bed frame",
+      "category": "bedroom",
+      "url": "assets/polyhaven/old_bed_frame/old_bed_frame.gltf",
+      "thumb": "assets/polyhaven/old_bed_frame/thumb.webp",
+      "dimensions": [
+        0.905,
+        2.002,
+        1.201
+      ],
+      "license": "CC0-1.0",
+      "authors": [
+        "Luca B"
+      ],
+      "source": "https://polyhaven.com/a/old_bed_frame"
+    },
+    {
+      "id": "polyhaven:wooden_bookshelf_worn",
+      "name": "Bookshelf",
+      "category": "storage",
+      "url": "assets/polyhaven/wooden_bookshelf_worn/wooden_bookshelf_worn.gltf",
+      "thumb": "assets/polyhaven/wooden_bookshelf_worn/thumb.webp",
+      "dimensions": [
+        1.374,
+        0.581,
+        2.063
+      ],
+      "license": "CC0-1.0",
+      "authors": [
+        "Ulan Cabanilla"
+      ],
+      "source": "https://polyhaven.com/a/wooden_bookshelf_worn"
+    },
+    {
+      "id": "polyhaven:drawer_cabinet",
+      "name": "Drawer cabinet",
+      "category": "storage",
+      "url": "assets/polyhaven/drawer_cabinet/drawer_cabinet.gltf",
+      "thumb": "assets/polyhaven/drawer_cabinet/thumb.webp",
+      "dimensions": [
+        1.141,
+        0.488,
+        1.881
+      ],
+      "license": "CC0-1.0",
+      "authors": [
+        "Ulan Cabanilla"
+      ],
+      "source": "https://polyhaven.com/a/drawer_cabinet"
+    },
+    {
+      "id": "polyhaven:modern_wooden_cabinet",
+      "name": "Wooden cabinet",
+      "category": "storage",
+      "url": "assets/polyhaven/modern_wooden_cabinet/modern_wooden_cabinet.gltf",
+      "thumb": "assets/polyhaven/modern_wooden_cabinet/thumb.webp",
+      "dimensions": [
+        2.44,
+        0.52,
+        0.68
+      ],
+      "license": "CC0-1.0",
+      "authors": [
+        "Patrik Pangerl"
+      ],
+      "source": "https://polyhaven.com/a/modern_wooden_cabinet"
+    },
+    {
+      "id": "polyhaven:painted_wooden_shelves",
+      "name": "Shelves",
+      "category": "storage",
+      "url": "assets/polyhaven/painted_wooden_shelves/painted_wooden_shelves.gltf",
+      "thumb": "assets/polyhaven/painted_wooden_shelves/thumb.webp",
+      "dimensions": [
+        0.511,
+        0.367,
+        1.125
+      ],
+      "license": "CC0-1.0",
+      "authors": [
+        "Kirill Sannikov"
+      ],
+      "source": "https://polyhaven.com/a/painted_wooden_shelves"
+    },
+    {
+      "id": "polyhaven:Television_01",
+      "name": "Television",
+      "category": "electronics",
+      "url": "assets/polyhaven/Television_01/Television_01.gltf",
+      "thumb": "assets/polyhaven/Television_01/thumb.webp",
+      "dimensions": [
+        0.6,
+        0.471,
+        0.457
+      ],
+      "license": "CC0-1.0",
+      "authors": [
+        "Gabriel Radić"
+      ],
+      "source": "https://polyhaven.com/a/Television_01"
+    },
+    {
+      "id": "polyhaven:desk_lamp_arm_01",
+      "name": "Desk lamp",
+      "category": "lighting",
+      "url": "assets/polyhaven/desk_lamp_arm_01/desk_lamp_arm_01.gltf",
+      "thumb": "assets/polyhaven/desk_lamp_arm_01/thumb.webp",
+      "dimensions": [
+        0.617,
+        0.408,
+        0.879
+      ],
+      "license": "CC0-1.0",
+      "authors": [
+        "Yann Kervran",
+        "Kuutti Siitonen"
+      ],
+      "source": "https://polyhaven.com/a/desk_lamp_arm_01"
+    },
+    {
+      "id": "polyhaven:potted_plant_01",
+      "name": "Potted plant",
+      "category": "decor",
+      "url": "assets/polyhaven/potted_plant_01/potted_plant_01.gltf",
+      "thumb": "assets/polyhaven/potted_plant_01/thumb.webp",
+      "dimensions": [
+        0.589,
+        0.637,
+        1.351
+      ],
+      "license": "CC0-1.0",
+      "authors": [
+        "Rico Cilliers"
+      ],
+      "source": "https://polyhaven.com/a/potted_plant_01"
+    },
+    {
+      "id": "polyhaven:ceramic_vase_01",
+      "name": "Ceramic vase",
+      "category": "decor",
+      "url": "assets/polyhaven/ceramic_vase_01/ceramic_vase_01.gltf",
+      "thumb": "assets/polyhaven/ceramic_vase_01/thumb.webp",
+      "dimensions": [
+        0.205,
+        0.206,
+        0.401
+      ],
+      "license": "CC0-1.0",
+      "authors": [
+        "James Ray Cock"
+      ],
+      "source": "https://polyhaven.com/a/ceramic_vase_01"
+    }
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "name": "scenescheme",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "npm run wasm && vite build",
+    "wasm": "cd wasm/scan-core && wasm-pack build --release --target web --out-dir ../../src/wasm/scan-core --out-name scan_core",
+    "sample": "node scripts/make-sample-ply.mjs",
+    "test:wasm": "cd wasm/scan-core && cargo test --release",
+    "preview": "vite preview",
+    "check": "svelte-check --tsconfig ./tsconfig.app.json && tsc -p tsconfig.node.json",
+    "predev": "node scripts/vendor-decoders.mjs",
+    "prebuild": "node scripts/vendor-decoders.mjs",
+    "assets": "node scripts/fetch-polyhaven.mjs"
+  },
+  "devDependencies": {
+    "@material/material-color-utilities": "^0.3.0",
+    "@sveltejs/vite-plugin-svelte": "^7.3.1",
+    "@tsconfig/svelte": "^5.0.9",
+    "@types/node": "^26.6.6",
+    "@types/three": "^0.187.0",
+    "gltf-validator": "^2.0.0-dev.3.10",
+    "svelte": "^5.59.1",
+    "svelte-check": "^4.7.8",
+    "typescript": "~6.0.3",
+    "vite": "^8.4.0"
+  },
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "^0.21.0",
+    "three": "^0.187.0"
+  },
+  "license": "MIT"
+}

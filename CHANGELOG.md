@@ -1,0 +1,33 @@
+# Changelog
+
+## 0.1.0 (alpha), 2026-12-08
+
+First public release. Everything runs in the browser; scans, photos and projects stay on your
+machine.
+
+- **Scans:** open iPhone LiDAR exports (`.ply` point clouds or meshes, `.glb` textured meshes).
+  Floor, ceiling and wall angle are found in Rust/WebAssembly; the scan is squared to its walls.
+  Several scans can be linked into one project.
+- **Rooms:** trace rooms in a plan view over a wall-density map, or let *Auto room* find the
+  rectangle and its doors and windows. Walls have real thickness, mitred corners and openings;
+  rooms from separate scans join door to door.
+- **Wall view and photos:** look straight at a wall to place openings, and pin a photo's corners
+  to straighten it onto the wall as a texture.
+- **Materials:** seamless tiling materials cut from a photo or from the scan, for floors, walls
+  and ceilings.
+- **Features:** fireplaces, pictures, mirrors, tabletops and TVs as planes or boxes with their own
+  picture, and relief (a normal map or real geometry) captured from the scan's shape.
+- **Models:** a CC0 furniture library from Poly Haven, plus your own `.glb` files, with
+  Blender-style move, rotate and scale handles.
+- **Play:** walk through the rooms in first or third person with Rapier physics; record a video of the 3D
+  view.
+- **Export:** GLB, glTF or OBJ for Blender, Godot, Unity and the web; GLB exports pass the
+  Khronos glTF validator.
+- **Projects:** autosaved in the browser with undo/redo; save and open `.scan2scene` files.
+  Opened elsewhere, a project asks for its scan file and re-attaches it by content. A *Stored
+  here* line shows what the browser keeps and frees what nothing uses.
+- **Look:** a Material 3 interface and the SceneScheme logo. System fonts only; the app loads
+  nothing from the network.
+
+Known limits: desktop browsers only (WebGPU, with a WebGL2 fallback); the iPhone side is a
+third-party scanning app that exports `.ply` or `.glb`.
