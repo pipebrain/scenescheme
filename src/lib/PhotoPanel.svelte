@@ -2,6 +2,7 @@
   // Photos on the viewed wall, and the corner-pin editor: drag four pins onto
   // the matching corners in the photo and the wall shows it straightened.
   import { store } from '../model/store.svelte';
+  import { wallName } from '../model/walls';
   import { importImage, imageBitmap } from '../model/images';
   import { FULL_PINS, isConvex } from '../model/homography';
   import { edge, fmtLen } from '../model/geometry';
@@ -119,7 +120,7 @@
 
 <div class="drawer" role="dialog" aria-label="Photos on this wall">
   <header>
-    <h2>Photos · {room?.name} wall {wall.wall + 1}</h2>
+    <h2>Photos · {room?.name} · {room ? wallName(room, wall.wall) : `wall ${wall.wall + 1}`}</h2>
     <button class="close" onclick={onClose} title="Close">✕</button>
   </header>
 

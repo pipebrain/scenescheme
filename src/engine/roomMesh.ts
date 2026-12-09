@@ -28,6 +28,11 @@ export function roomColors(room: Room): Required<RoomColors> {
   return { ...DEFAULT_ROOM_COLORS, ...room.colors };
 }
 
+/** The colour of wall `i`: its own, or the room's walls'. */
+export function wallColor(room: Room, i: number): string {
+  return room.wallInfo?.[i]?.color ?? roomColors(room).walls;
+}
+
 export function createRoomMaterials(): RoomMaterials {
   return {
     wall: new THREE.MeshStandardNodeMaterial({ color: DEFAULT_ROOM_COLORS.walls, roughness: 0.92 }),
@@ -55,11 +60,13 @@ export interface BuildOptions {
   /** Wall stretches another room already builds (see sharedWalls). */
   share?: WallShare;
   /**
-   * Wall material of a neighbouring room, for the far side of walls this room
-   * builds for both: that side faces into the neighbour. Without it, both
-   * sides use this room's material.
+   * Wall material of a neighbouring room's wall, for the far side of walls
+   * this room builds for both: that side faces into the neighbour. Without
+   * it, both sides use this room's material.
    */
-  neighbourWall?: (roomId: string) => THREE.Material | undefined;
+  neighbourWall?: (roomId: string, wall: number) => THREE.Material | undefined;
+  /** Material of this room's wall `i` (one with its own colour); unset: the room's. */
+  wallMaterial?: (wall: number) => THREE.Material | undefined;
 }
 
 /**
@@ -73,8 +80,8 @@ export interface WallShare {
   skip: Map<number, [number, number][]>;
   /** Per wall index: the neighbour's openings, in this wall's coordinates. */
   extra: Map<number, Opening[]>;
-  /** Per wall index: [u0, u1, roomId] stretches whose outer face is inside that neighbour. */
-  backs: Map<number, [number, number, string][]>;
+  /** Per wall index: [u0, u1, roomId, wall] stretches whose outer face is inside that neighbour, facing its wall. */
+  backs: Map<number, [number, number, string, number][]>;
 }
 
 const emptyShare = (): WallShare => ({ skip: new Map(), extra: new Map(), backs: new Map() });
@@ -105,7 +112,7 @@ function shareBetween(keep: Room, drop: Room, ks: WallShare, ds: WallShare) {
       const at = (u: number): Vec2 => ({ x: ek.a.x + ek.dir.x * u, z: ek.a.z + ek.dir.z * u });
       const s0 = dot(sub(at(lo), ed.a), ed.dir), s1 = dot(sub(at(hi), ed.a), ed.dir);
       push(ds.skip, b, [Math.min(s0, s1), Math.max(s0, s1)]);
-      push(ks.backs, a, [lo, hi, drop.id]);
+      push(ks.backs, a, [lo, hi, drop.id, b]);
       // The dropped wall's openings, cut into the kept wall unless it already has one there.
       for (const raw of drop.openings) {
         if (raw.wall !== b) continue;
@@ -142,10 +149,10 @@ export function buildRoom(room: Room, mats: RoomMaterials, selected: boolean, op
   if (room.outline.length < 3) return group;
 
   const wg = wallGeometry(room, opts.share);
-  const own = selected ? mats.wallSelected : mats.wall;
-  // Group 0 is this room's; group k > 0 is the far side facing neighbour k (see wallGeometry).
-  const neighbours = (wg.userData.neighbours as string[]).map((id) => opts.neighbourWall?.(id) ?? mats.wall);
-  const walls = new THREE.Mesh(wg, neighbours.length ? [own, ...neighbours] : own);
+  // Groups: one per wall of this room, then the far sides facing into neighbours' walls (see wallGeometry).
+  const own = room.outline.map((_, i) => (selected ? mats.wallSelected : (opts.wallMaterial?.(i) ?? mats.wall)));
+  const neighbours = (wg.userData.neighbours as [string, number][]).map(([id, w]) => opts.neighbourWall?.(id, w) ?? mats.wall);
+  const walls = new THREE.Mesh(wg, [...own, ...neighbours]);
   walls.name = PART.walls;
   group.add(walls);
 
@@ -187,11 +194,13 @@ function miter(outline: Vec2[], i: number, t: number): Vec2 {
 
 function wallGeometry(room: Room, share?: WallShare): THREE.BufferGeometry {
   const { outline, height: h, thickness: t } = room;
-  const pos: number[] = [];
-  /** Outer faces that look into a neighbouring room, per neighbour. */
+  /** Each wall's faces. */
+  const wallPos: number[][] = outline.map(() => []);
+  /** Outer faces that look into a neighbouring room, per neighbour's wall ("roomId#wall"). */
   const backPos = new Map<string, number[]>();
 
   for (let i = 0; i < outline.length; i++) {
+    const pos = wallPos[i];
     const e = edge(outline, i);
     const mStart = miter(outline, i, t);
     const mEnd = miter(outline, (i + 1) % outline.length, t);
@@ -215,8 +224,9 @@ function wallGeometry(room: Room, share?: WallShare): THREE.BufferGeometry {
         const back = backs.find(([b0, b1]) => mid > b0 && mid < b1);
         let outerOut = pos;
         if (back) {
-          outerOut = backPos.get(back[2]) ?? [];
-          backPos.set(back[2], outerOut);
+          const key = `${back[2]}#${back[3]}`;
+          outerOut = backPos.get(key) ?? [];
+          backPos.set(key, outerOut);
         }
         prism(pos, [inner(a), inner(b), outer(b), outer(a)], y0, y1, outerOut);
       }
@@ -249,17 +259,18 @@ function wallGeometry(room: Room, share?: WallShare): THREE.BufferGeometry {
   }
 
   const g = new THREE.BufferGeometry();
-  const neighbours = [...backPos.keys()];
-  const all = [pos, ...neighbours.map((id) => backPos.get(id)!)];
+  const keys = [...backPos.keys()];
+  const all = [...wallPos, ...keys.map((k) => backPos.get(k)!)];
   g.setAttribute('position', new THREE.Float32BufferAttribute(all.flat(), 3));
-  if (neighbours.length) {
-    let start = 0;
-    all.forEach((arr, k) => {
-      g.addGroup(start, arr.length / 3, k);
-      start += arr.length / 3;
-    });
-  }
-  g.userData.neighbours = neighbours;
+  let start = 0;
+  all.forEach((arr, k) => {
+    if (arr.length) g.addGroup(start, arr.length / 3, k);
+    start += arr.length / 3;
+  });
+  g.userData.neighbours = keys.map((k) => {
+    const at = k.lastIndexOf('#');
+    return [k.slice(0, at), +k.slice(at + 1)];
+  });
   g.computeVertexNormals(); // non-indexed: flat normals per face
   planarUVs(g);
   return g;

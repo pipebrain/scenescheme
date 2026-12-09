@@ -35,6 +35,8 @@
   import { openBundle, saveBundle } from './model/bundle';
   import { sameScanFile, scanFingerprint, scans } from './scans.svelte';
   import RoomPanel from './lib/RoomPanel.svelte';
+  import PaintBar from './lib/PaintBar.svelte';
+  import { wallFacing, wallName, type Paint } from './model/walls';
   import SceneGraph from './lib/SceneGraph.svelte';
   import ExportPanel from './lib/ExportPanel.svelte';
   import LibraryPanel from './lib/LibraryPanel.svelte';
@@ -114,6 +116,13 @@
   let cutHeight = $state(2.3);
   let view = $state<ViewMode>('orbit');
   let tool = $state<Tool>('select');
+  /** The paint tool's paint, and whether its next click picks one up instead. */
+  let paint = $state<Paint>({ kind: 'color', color: '#e9e5dc' });
+  let picking = $state(false);
+  /** The scan look to go back to after painting (the scan is hidden meanwhile). */
+  let lookBeforePaint: ScanLook | null = null;
+  /** The surface under the pointer, labelled (stage px). */
+  let surfaceHover = $state<{ title: string; action: string; x: number; y: number; flipX: boolean; flipY: boolean } | null>(null);
   let modelStyle = $state<ModelStyle>('solid');
   let underlay = $state<PlanUnderlay>('density');
 
@@ -176,12 +185,27 @@
         objects = ol;
         const ed = new Editor(v, stage, ol);
         ed.onToolChange = (t) => {
+          // The scan's points lie on the walls and hide their paint: off while painting, back after.
+          if (t === 'paint' && tool !== 'paint' && scanLook !== 'hidden') {
+            lookBeforePaint = scanLook;
+            scanLook = 'hidden';
+          } else if (t !== 'paint' && tool === 'paint' && lookBeforePaint) {
+            if (scanLook === 'hidden') scanLook = lookBeforePaint;
+            lookBeforePaint = null;
+          }
           tool = t;
           placing = t === 'place' ? ed.placeAsset : null;
         };
         ed.onHint = (h) => (hint = h);
         ed.onGizmoModeChange = (m) => (gizmoMode = m);
         ed.onReadout = (t) => (readout = t);
+        ed.onPaintPick = (p) => (paint = p);
+        ed.onPickOnceChange = (on) => (picking = on);
+        ed.onSurfaceHover = (h) => {
+          if (!h) return void (surfaceHover = null);
+          const r = stage.getBoundingClientRect();
+          surfaceHover = { ...h, x: h.x - r.left, y: h.y - r.top, flipX: h.x - r.left > r.width - 300, flipY: h.y - r.top > r.height - 90 };
+        };
         gizmoMode = ed.gizmoMode;
         ed.scanFor = (outline) => scans.scanAt(outline);
         ed.wallPoints = (room, wall) => scans.wallPoints(room, wall);
@@ -746,8 +770,21 @@
   // ------------------------------------------------------------------ sync
 
   $effect(() => {
-    viewer?.setRooms(store.project.rooms, store.selection?.roomId);
+    // A selected room is tinted, but not while one of its walls is selected or painting (the colours must show).
+    const sel = store.selection;
+    viewer?.setRooms(store.project.rooms, tool === 'paint' || sel?.wall !== undefined ? undefined : sel?.roomId);
     editor?.refresh();
+  });
+  $effect(() => {
+    // The surface under the pointer is lit up (from the view or the outliner).
+    void store.hover;
+    editor?.refresh();
+  });
+  $effect(() => {
+    if (!editor) return;
+    editor.paint = paint;
+    editor.pickOnce = picking;
+    editor.refresh();
   });
   $effect(() => {
     // Moves, undo and redo change scan placements; keep the points in step.
@@ -1014,10 +1051,11 @@
     { id: 'all', title: 'Transform: move, rotate and scale handles together', icon: 'transform' },
   ];
   /** …and what to add. */
-  const addTools: { id: 'room' | 'door' | 'window' | 'model'; title: string; icon: IconName }[] = [
+  const addTools: { id: 'room' | 'door' | 'window' | 'paint' | 'model'; title: string; icon: IconName }[] = [
     { id: 'room', title: 'Trace a room: click its corners (Shift+A, R)', icon: 'room' },
     { id: 'door', title: 'Add doors: click a wall (D)', icon: 'door' },
     { id: 'window', title: 'Add windows: click a wall (W)', icon: 'window' },
+    { id: 'paint', title: 'Paint walls, floors and ceilings: point to see it, click to paint (B)', icon: 'paint' },
     { id: 'model', title: 'Model library (M)', icon: 'model' },
   ];
 
@@ -1258,11 +1296,28 @@
         <span class="rule" aria-hidden="true"></span>
         {#each addTools as t (t.id)}
           {@const on = t.id === 'model' ? libraryOpen || tool === 'place' : tool === t.id}
-          <button class:active={on} aria-pressed={on} onclick={() => pickAddTool(t.id)} disabled={(t.id === 'door' || t.id === 'window') && !store.project.rooms.length} title={t.title} aria-label={t.title}>
+          <button class:active={on} aria-pressed={on} onclick={() => pickAddTool(t.id)} disabled={(t.id === 'door' || t.id === 'window' || t.id === 'paint') && !store.project.rooms.length} title={t.title} aria-label={t.title}>
             <Icon name={t.icon} />
           </button>
         {/each}
       </div>
+
+      {#if tool === 'paint'}
+        <PaintBar {paint} {picking} onPaint={(p) => ((paint = p), (picking = false))} onPicking={(on) => (picking = on)} />
+      {/if}
+
+      {#if surfaceHover && !readout}
+        <div
+          class="surfacechip"
+          style:left="{surfaceHover.x + (surfaceHover.flipX ? -14 : 16)}px"
+          style:top="{surfaceHover.y + (surfaceHover.flipY ? -12 : 18)}px"
+          style:transform="translate({surfaceHover.flipX ? '-100%' : '0'}, {surfaceHover.flipY ? '-100%' : '0'})"
+          aria-hidden="true"
+        >
+          <b>{surfaceHover.title}</b>
+          <span>{surfaceHover.action}</span>
+        </div>
+      {/if}
 
       <div class="nav">
         {#if view === 'orbit'}<ViewGizmo {viewer} onAxis={viewAxis} onReset={() => viewer?.resetView()} />{/if}
@@ -1305,7 +1360,7 @@
       <div class="wallbar" role="toolbar" aria-label="Wall view">
         <button onclick={() => editor?.exitWall()} title="Back to the 3D view (Esc)">← 3D</button>
         <button onclick={() => editor?.stepWall(-1)} title="Previous wall ([)">‹</button>
-        <span class="title">{wr?.name} · wall {wallView.wall + 1} of {wr?.outline.length}</span>
+        <span class="title">{wr ? `${wr.name} · ${wallName(wr, wallView.wall)} · ${wallFacing(wr, wallView.wall)}` : ''} <small>({wallView.wall + 1} of {wr?.outline.length})</small></span>
         <button onclick={() => editor?.stepWall(1)} title="Next wall (])">›</button>
         <label title="How much of the scan in front of the wall shows (furniture further out is hidden)">
           Depth <input type="range" min="5" max="150" step="5" bind:value={wallSlice} /> <output>{wallSlice} cm</output>
@@ -1414,6 +1469,7 @@
     {:else if store.selection?.roomId}
       <RoomPanel
         showList={false}
+        onFaceWall={(id, w) => editor?.viewWall(id, w)}
         canDetect={scans.list.length > 0}
         canTexture={scans.list.some((s) => s.textured)}
         onDetect={detect}
@@ -1514,11 +1570,12 @@
           <dt><kbd>G</kbd> <kbd>R</kbd> <kbd>S</kbd></dt><dd>Move, rotate, scale</dd>
           <dt><kbd>⇧A</kbd></dt><dd>Add menu</dd>
           <dt><kbd>V</kbd> <kbd>D</kbd> <kbd>W</kbd></dt><dd>Select, door, window</dd>
+          <dt><kbd>B</kbd></dt><dd>Paint (⇧-click: all walls, ⌥-click: pick up)</dd>
           <dt><kbd>M</kbd></dt><dd>Model library</dd>
           <dt><kbd>⌘D</kbd></dt><dd>Duplicate</dd>
           <dt><kbd>⌫</kbd></dt><dd>Delete</dd>
           <dt><kbd>⌘Z</kbd> <kbd>⇧⌘Z</kbd></dt><dd>Undo, redo</dd>
-          <dt><kbd>Esc</kbd></dt><dd>Cancel, deselect</dd>
+          <dt><kbd>Esc</kbd></dt><dd>Cancel, deselect (a wall: back to its room)</dd>
           <dt><kbd>Enter</kbd></dt><dd>Play</dd>
         </dl>
       </section>

@@ -1,10 +1,19 @@
-import { emptyProject, type Feature, type Opening, type PlacedObject, type Portal, type Project, type Room, type RoomMaterials, type ScanRef, type Sky, type SurfaceMaterial, type TileMaterial, type WallImage } from './types';
+import { emptyProject, type Feature, type Opening, type PlacedObject, type Portal, type Project, type Room, type RoomMaterials, type ScanRef, type Sky, type SurfaceMaterial, type TileMaterial, type WallImage, type WallInfo } from './types';
 
-/** What is selected: a room, an opening in a room, a placed object, or a feature. */
+/** What is selected: a room, one of its walls, an opening in a room, a placed object, or a feature. */
 export type Selection =
-  | { roomId: string; openingId?: string; objectId?: undefined; featureId?: undefined }
-  | { objectId: string; roomId?: undefined; openingId?: undefined; featureId?: undefined }
-  | { featureId: string; roomId?: undefined; openingId?: undefined; objectId?: undefined };
+  | { roomId: string; openingId?: string; wall?: number; objectId?: undefined; featureId?: undefined }
+  | { objectId: string; roomId?: undefined; openingId?: undefined; wall?: undefined; featureId?: undefined }
+  | { featureId: string; roomId?: undefined; openingId?: undefined; wall?: undefined; objectId?: undefined };
+
+/** A surface of a room: a wall (its index), the floor or the ceiling. */
+export interface SurfaceRef {
+  roomId: string;
+  surface: number | 'floor' | 'ceiling';
+}
+
+export const sameSurface = (a: SurfaceRef | null | undefined, b: SurfaceRef | null | undefined) =>
+  a === b || (!!a && !!b && a.roomId === b.roomId && a.surface === b.surface);
 
 const HISTORY_LIMIT = 200;
 
@@ -19,6 +28,8 @@ const HISTORY_LIMIT = 200;
 class Store {
   project = $state.raw<Project>(emptyProject());
   selection = $state.raw<Selection | null>(null);
+  /** The surface under the pointer (3D view, outliner), for highlighting; not part of the project. */
+  hover = $state.raw<SurfaceRef | null>(null);
   canUndo = $state(false);
   canRedo = $state(false);
 
@@ -197,7 +208,7 @@ class Store {
 
   deleteSelection() {
     const sel = this.selection;
-    if (!sel) return;
+    if (!sel || sel.wall !== undefined) return; // a wall can't go on its own
     if (sel.objectId) {
       this.set({ ...this.project, objects: this.project.objects.filter((o) => o.id !== sel.objectId) });
       this.selection = null;
@@ -309,6 +320,19 @@ class Store {
         m[surface] = s ?? undefined;
       }
       return { ...r, materials: m };
+    });
+  }
+
+  /** Change one wall's own name or colour (an undefined field goes back to the room's). */
+  setWallInfo(roomId: string, wall: number, patch: Partial<WallInfo>) {
+    this.updateRoom(roomId, (r) => {
+      const info: WallInfo = { ...r.wallInfo?.[wall], ...patch };
+      for (const k of Object.keys(info) as (keyof WallInfo)[]) if (info[k] === undefined || info[k] === '') delete info[k];
+      const all = { ...r.wallInfo };
+      if (Object.keys(info).length) all[wall] = info;
+      else delete all[wall];
+      const { wallInfo: _, ...rest } = r;
+      return Object.keys(all).length ? { ...rest, wallInfo: all } : rest;
     });
   }
 

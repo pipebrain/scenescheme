@@ -2,6 +2,7 @@
   // The project's feature planes: add one on a wall (drawn) or free-standing,
   // and pick one to edit.
   import { store } from '../model/store.svelte';
+  import { wallName } from '../model/walls';
   import { fmtLen } from '../model/geometry';
   import type { Feature } from '../model/types';
 
@@ -17,7 +18,8 @@
   function where(f: Feature) {
     if (!('roomId' in f.host)) return 'free';
     const h = f.host;
-    return `${store.room(h.roomId)?.name ?? '?'} · wall ${h.wall + 1}`;
+    const r = store.room(h.roomId);
+    return r ? `${r.name} · ${wallName(r, h.wall)}` : `? · wall ${h.wall + 1}`;
   }
   function size(f: Feature) {
     const [w, h] = 'roomId' in f.host ? [f.host.rect.w, f.host.rect.h] : f.host.size;

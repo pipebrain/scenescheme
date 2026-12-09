@@ -44,6 +44,16 @@ export interface Room {
   scanTexture?: boolean;
   /** Tiling materials on the room's surfaces; they go over the colours and the scan texture. */
   materials?: RoomMaterials;
+  /** Per wall index: the wall's own name and colour. */
+  wallInfo?: Record<number, WallInfo>;
+}
+
+/** One wall's own settings (unset: the room's). */
+export interface WallInfo {
+  /** A name to know it by ("Fireplace wall"); unset: "Wall 3". */
+  name?: string;
+  /** Its own colour (sRGB hex), over the room's wall colour. */
+  color?: string;
 }
 
 /** Which tiling material each surface of a room has (unset: none). */

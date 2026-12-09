@@ -2,6 +2,7 @@
   // The selected feature: its name, shape, size, how far it stands out, and
   // its picture (a capture from the scan, or a photo pinned at its corners).
   import { store } from '../model/store.svelte';
+  import { wallName } from '../model/walls';
   import { importImage, imageBitmap } from '../model/images';
   import { FULL_PINS, isConvex } from '../model/homography';
   import { edge } from '../model/geometry';
@@ -166,7 +167,7 @@
       <span>Name</span>
       <input value={f.name} onchange={(e) => update((x) => ({ ...x, name: e.currentTarget.value.trim() || x.name }))} />
     </label>
-    <p class="note">{wallHost ? `On ${room?.name ?? '?'}, wall ${wallHost.wall + 1}` : 'Free-standing: move, turn and resize it with the gizmo (or G, R, S).'}</p>
+    <p class="note">{wallHost ? `On ${room?.name ?? '?'}, ${room ? wallName(room, wallHost.wall) : `wall ${wallHost.wall + 1}`}` : 'Free-standing: move, turn and resize it with the gizmo (or G, R, S).'}</p>
 
     <label class="row">
       <span>Shape</span>

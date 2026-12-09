@@ -1,8 +1,9 @@
 <script lang="ts">
   import { store } from '../model/store.svelte';
   import { clampOpening, edge, fmtLen, signedArea } from '../model/geometry';
-  import type { Opening, OpeningKind, Room, RoomColors } from '../model/types';
-  import { roomColors } from '../engine/roomMesh';
+  import { SKY_MATERIAL, type Opening, type OpeningKind, type Room, type RoomColors } from '../model/types';
+  import { roomColors, wallColor } from '../engine/roomMesh';
+  import { wallFacing, wallName } from '../model/walls';
   import SurfaceMaterialRow from './SurfaceMaterialRow.svelte';
   import { connectDoors, doorInPortal, groupOf, isAligned, moveGroup, portalMisfit, realign, turnAbout } from '../model/cluster';
 
@@ -18,8 +19,10 @@
     onConnected: (message: string) => void;
     /** Show the list of rooms (the outliner has it in the new layout). */
     showList?: boolean;
+    /** Look straight at a wall (the wall view). */
+    onFaceWall?: (roomId: string, wall: number) => void;
   }
-  let { canDetect, canTexture, onDetect, sampleColors, onError, onConnected, showList = true }: Props = $props();
+  let { canDetect, canTexture, onDetect, sampleColors, onError, onConnected, showList = true, onFaceWall }: Props = $props();
 
   const surfaces: { key: keyof RoomColors; label: string }[] = [
     { key: 'walls', label: 'Walls' },
@@ -82,6 +85,16 @@
 
   const room = $derived(store.selectedRoom);
   const opening = $derived(store.selectedOpening);
+  /** The selected wall of the room, if one is. */
+  const wall = $derived(room && store.selection?.wall !== undefined && store.selection.wall < room.outline.length ? store.selection.wall : undefined);
+  /** What a wall gets from the room's walls' material ("Oak", "Sky", or ""). */
+  const roomWalls = $derived(room?.materials?.walls?.materialId === SKY_MATERIAL ? 'Sky' : (store.material(room?.materials?.walls?.materialId)?.name ?? ''));
+
+  function stepWall(d: number) {
+    if (!room || wall === undefined) return;
+    const n = room.outline.length;
+    store.select({ roomId: room.id, wall: (((wall + d) % n) + n) % n });
+  }
 
   const perimeter = (r: Room) => r.outline.reduce((s, _, i) => s + edge(r.outline, i).length, 0);
 
@@ -131,7 +144,56 @@
 </section>
 {/if}
 
-{#if room && !opening}
+{#if room && !opening && wall !== undefined}
+  {@const e = edge(room.outline, wall)}
+  {@const own = room.wallInfo?.[wall]}
+  {@const doors = room.openings.filter((o) => o.wall === wall && o.kind === 'door').length}
+  {@const windows = room.openings.filter((o) => o.wall === wall && o.kind === 'window').length}
+  <section>
+    <h2>{wallName(room, wall)} <small>in {room.name}</small></h2>
+    <label class="row">
+      <span>Name</span>
+      <input
+        class="wide"
+        value={own?.name ?? ''}
+        placeholder="Wall {wall + 1}"
+        onchange={(ev) => store.setWallInfo(room.id, wall, { name: ev.currentTarget.value.trim() || undefined })}
+        title="A name to know this wall by, e.g. Fireplace wall (empty: Wall {wall + 1})"
+      />
+    </label>
+    <dl>
+      <dt>Wall</dt><dd>{wall + 1} of {room.outline.length}</dd>
+      <dt>Faces</dt><dd>{wallFacing(room, wall)} side of the room</dd>
+      <dt>Length</dt><dd>{fmtLen(e.length)} × {fmtLen(room.height)}</dd>
+      <dt>Openings</dt><dd>{doors} door{doors === 1 ? '' : 's'}, {windows} window{windows === 1 ? '' : 's'}</dd>
+    </dl>
+    <div class="wallcolor">
+      <span>Colour</span>
+      <input type="color" value={wallColor(room, wall)} onchange={(ev) => store.setWallInfo(room.id, wall, { color: ev.currentTarget.value })} aria-label="Wall colour" title="This wall's colour" />
+      {#if own?.color}
+        <button class="text" onclick={() => store.setWallInfo(room.id, wall, { color: undefined })} title="Back to the room's wall colour">Use the room's</button>
+      {:else}
+        <small>the room's</small>
+      {/if}
+    </div>
+    {#if store.project.materials.length || store.project.sky || room.materials}
+      <div class="mats">
+        <SurfaceMaterialRow label="Material" value={room.materials?.wall?.[wall]} inherit={roomWalls} onchange={(v) => store.setSurfaceMaterial(room!.id, wall!, v)} />
+      </div>
+    {/if}
+    <p class="note">Tip: the paint tool (<kbd>B</kbd>) paints walls with a click, and shows the paint before you click.</p>
+    <div class="buttons two">
+      <button onclick={() => stepWall(-1)} title="The previous wall of this room">‹ Previous wall</button>
+      <button onclick={() => stepWall(1)} title="The next wall of this room">Next wall ›</button>
+    </div>
+    {#if onFaceWall}
+      <button onclick={() => onFaceWall(room.id, wall)} title="Look straight at this wall (the wall view: photos, doors and windows)">Face this wall</button>
+    {/if}
+    <button onclick={() => store.select({ roomId: room.id })} title="Select the whole room (Esc)">Back to {room.name}</button>
+  </section>
+{/if}
+
+{#if room && !opening && wall === undefined}
   <section>
     <h2>Room</h2>
     <label class="row">
@@ -192,7 +254,7 @@
 
 {#if room && opening}
   <section>
-    <h2>{opening.kind === 'door' ? 'Door' : 'Window'} <small>in {room.name}, wall {opening.wall + 1}</small></h2>
+    <h2>{opening.kind === 'door' ? 'Door' : 'Window'} <small>in {room.name}, {wallName(room, opening.wall)}</small></h2>
     <label class="row">
       <span>Type</span>
       <select value={opening.kind} onchange={(e) => setKind(e.currentTarget.value as OpeningKind)}>
@@ -312,6 +374,25 @@
   }
   .colors small {
     font-size: 10px;
+  }
+  .wallcolor {
+    display: grid;
+    grid-template-columns: 74px 1fr auto;
+    gap: 6px;
+    align-items: center;
+    color: var(--muted);
+  }
+  .wallcolor input[type='color'] {
+    width: 100%;
+    height: 26px;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    background: none;
+    cursor: pointer;
+  }
+  .wallcolor small {
+    white-space: nowrap;
   }
   .link {
     margin: 0;

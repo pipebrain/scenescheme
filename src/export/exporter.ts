@@ -7,7 +7,8 @@
 import * as THREE from 'three/webgpu';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { OBJExporter } from 'three/addons/exporters/OBJExporter.js';
-import { buildRoom, DEFAULT_ROOM_COLORS, roomColors, sharedWalls, type RoomMaterials, type WallShare } from '../engine/roomMesh';
+import { buildRoom, DEFAULT_ROOM_COLORS, roomColors, sharedWalls, wallColor, type RoomMaterials, type WallShare } from '../engine/roomMesh';
+import { wallFacing, wallName } from '../model/walls';
 import { clampOpening, edge, signedArea } from '../model/geometry';
 import type { Feature, Project, Room } from '../model/types';
 import { displaced, featureFrame, featureGeometry, MIN_BOX, onWall, PLAIN_COLOR, reliefNormalTexture } from '../engine/features';
@@ -159,10 +160,10 @@ export function buildExportScene(
     return m;
   };
   const shares = sharedWalls(project.rooms);
-  const wallOf = (r: Room) => tint(mats.wall, roomColors(r).walls, DEFAULT_ROOM_COLORS.walls);
-  const neighbourWall = (id: string) => {
+  const wallOf = (r: Room, i: number) => tint(mats.wall, wallColor(r, i), DEFAULT_ROOM_COLORS.walls);
+  const neighbourWall = (id: string, wall: number) => {
     const n = project.rooms.find((r) => r.id === id);
-    return n ? wallOf(n) : undefined;
+    return n ? wallOf(n, wall) : undefined;
   };
   for (const room of project.rooms) {
     if (room.outline.length < 3) continue;
@@ -173,7 +174,7 @@ export function buildExportScene(
       floor: tint(mats.floor, c.floor, DEFAULT_ROOM_COLORS.floor),
       ceiling: tint(mats.ceiling, c.ceiling, DEFAULT_ROOM_COLORS.ceiling),
     };
-    const g = buildRoom(room, roomMats, false, { ceiling: opts.ceilings, glass: opts.glass, share: shares.get(room.id), neighbourWall });
+    const g = buildRoom(room, roomMats, false, { ceiling: opts.ceilings, glass: opts.glass, share: shares.get(room.id), neighbourWall, wallMaterial: (i) => wallOf(room, i) });
     g.name = room.name;
     g.userData = {
       type: 'room',
@@ -185,6 +186,8 @@ export function buildExportScene(
       scan: project.scans.find((s) => s.id === room.scanId)?.fileName ?? null,
       connectedTo: project.portals.flatMap((x) => (x.a.roomId === room.id ? [x.b.roomId] : x.b.roomId === room.id ? [x.a.roomId] : [])),
       colors: c, // sRGB hex
+      // Each wall (outline[i] to outline[i + 1]): its name, the side of the room it's on (north: −Z), its colour.
+      walls: room.outline.map((_, i) => ({ index: i, name: wallName(room, i), facing: wallFacing(room, i), color: wallColor(room, i) })),
       // The sky room: scenery built at 1 / scale, drawn around the world in play.
       ...(skyRoom(project)?.id === room.id ? { skyRoom: { scale: project.sky?.scale ?? SKY_SCALE, groundHeight: round(project.sky?.height ?? 0) } } : {}),
     };
@@ -284,7 +287,7 @@ function addWallPhotos(group: THREE.Group, project: Project, room: Room, photos:
     const rect = wallRect(room, w);
     const n = (counts.get(w.wall) ?? 0) + 1;
     counts.set(w.wall, n);
-    const name = `${room.name} Wall ${w.wall + 1} Photo${n > 1 ? ` ${n}` : ''}`;
+    const name = `${room.name} ${wallName(room, w.wall)} Photo${n > 1 ? ` ${n}` : ''}`;
     const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9, metalness: 0 });
     mat.name = name;
     const mesh = new THREE.Mesh(decalGeometry(room, w.wall, rect, photoOpenings(room, w.wall, share)), mat);
@@ -310,7 +313,7 @@ function addWallPhotos(group: THREE.Group, project: Project, room: Room, photos:
 function addScanTextures(group: THREE.Group, room: Room, parts: SkinPart[], opts: ExportOptions) {
   for (const p of parts) {
     if (p.kind === 'ceiling' && !opts.ceilings) continue;
-    const label = p.kind === 'wall' ? `Wall ${p.wall! + 1}` : p.kind === 'floor' ? 'Floor' : 'Ceiling';
+    const label = p.kind === 'wall' ? wallName(room, p.wall!) : p.kind === 'floor' ? 'Floor' : 'Ceiling';
     const name = `${room.name} ${label} Scan Texture`;
     const tex = new THREE.CanvasTexture(p.canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
@@ -350,7 +353,7 @@ function addMaterials(group: THREE.Group, project: Project, room: Room, share: W
       mat.name = p.material.name;
       tileMats.set(tex, mat);
     }
-    const label = p.kind === 'wall' ? `Wall ${p.wall! + 1}` : p.kind === 'floor' ? 'Floor' : 'Ceiling';
+    const label = p.kind === 'wall' ? wallName(room, p.wall!) : p.kind === 'floor' ? 'Floor' : 'Ceiling';
     const mesh = new THREE.Mesh(p.geometry, mat);
     mesh.name = `${room.name} ${label} ${p.material.name}`;
     mesh.userData = {
@@ -483,7 +486,7 @@ function addSkySurfaces(group: THREE.Group, room: Room, bakes: Map<SkyPart, HTML
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.userData.mimeType = 'image/jpeg';
-    const label = p.kind === 'wall' ? `Wall ${p.wall! + 1}` : p.kind === 'floor' ? 'Floor' : 'Ceiling';
+    const label = p.kind === 'wall' ? wallName(room, p.wall!) : p.kind === 'floor' ? 'Floor' : 'Ceiling';
     tex.name = `${room.name} ${label} Sky`;
     const mat = new THREE.MeshBasicMaterial({ map: tex });
     mat.name = tex.name;

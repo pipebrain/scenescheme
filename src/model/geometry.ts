@@ -1,4 +1,5 @@
 import type { Opening, Room, Vec2 } from './types';
+import { rehomeWalls } from './walls';
 
 export const sub = (a: Vec2, b: Vec2): Vec2 => ({ x: a.x - b.x, z: a.z - b.z });
 export const add = (a: Vec2, b: Vec2): Vec2 => ({ x: a.x + b.x, z: a.z + b.z });
@@ -113,9 +114,12 @@ export function rehomeOpenings(before: Room, outline: Vec2[]): Opening[] {
   return result;
 }
 
-/** Replace a room's outline, keeping its openings attached to the right walls. */
+/** Replace a room's outline, keeping its openings, and each wall's name, colour and material, on the right walls. */
 export function withOutline(room: Room, outline: Vec2[]): Room {
-  return { ...room, outline, openings: rehomeOpenings(room, outline) };
+  const next: Room = { ...room, outline, openings: rehomeOpenings(room, outline), ...rehomeWalls(room, outline) };
+  if (!next.wallInfo) delete next.wallInfo;
+  if (!next.materials) delete next.materials;
+  return next;
 }
 
 export const fmtLen = (m: number) => (Math.abs(m) < 1 ? `${Math.round(m * 100)} cm` : `${m.toFixed(2)} m`);

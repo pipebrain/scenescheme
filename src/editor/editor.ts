@@ -6,11 +6,13 @@ import type { ObjectLayer } from '../engine/objectLayer';
 import { Gizmo, type GizmoMode, type GizmoPart, type Orientation } from '../engine/gizmo';
 import { quatOf } from '../engine/axes';
 import { featureTarget, modelTarget, openingTarget, roomTarget, TransformOp, type OpKind, type Snap, type TransformTarget } from './transform';
-import { alongLine, buildHandles, handleColor, handlePx, pick3d, resizeOpening, wallHit, wallPoint, HANDLE_COLORS, type Handle3, type OpeningSide } from './handles3d';
+import { alongLine, buildHandles, handleColor, handlePx, pick3d, pickSurface, resizeOpening, wallHit, wallPoint, HANDLE_COLORS, type Handle3, type OpeningSide } from './handles3d';
+import { paintName, paintOf, paintSurface, surfaceTitle, type Paint } from '../model/walls';
+import { roomColors, wallColor } from '../engine/roomMesh';
 import { assetInfo } from '../assets/library';
 import { featureFrame, type FeatureLayer } from '../engine/features';
 import { doorFrame, groupOf, isAligned, moveGroup, portalMisfit, translation, type Group } from '../model/cluster';
-import { store } from '../model/store.svelte';
+import { sameSurface, store, type SurfaceRef } from '../model/store.svelte';
 import {
   add,
   cleanOutline,
@@ -28,7 +30,7 @@ import {
 } from '../model/geometry';
 import { DEFAULTS, newId, type Feature, type Opening, type OpeningKind, type PlacedObject, type Project, type Room, type Vec2, type Vec3, type WallRect } from '../model/types';
 
-export type Tool = 'select' | 'room' | 'door' | 'window' | 'place';
+export type Tool = 'select' | 'room' | 'door' | 'window' | 'place' | 'paint';
 
 const SNAP_PX = 10;
 const HANDLE_PX = 9;
@@ -42,6 +44,8 @@ const COLORS = {
   handle: 0xffffff,
   linked: 0x5ee08a,
   unlinked: 0xffa94d,
+  /** The surface under the pointer (warm, so it shows on a selected, blue-tinted room). */
+  hover: 0xffa62b,
 };
 
 type Drag =
@@ -88,6 +92,19 @@ export class Editor {
   onGizmoModeChange: (m: GizmoMode) => void = () => {};
   /** Which scan a newly drawn room belongs to (set by the app). */
   scanFor: (outline: Vec2[]) => string | undefined = () => undefined;
+
+  /** What the paint tool lays on (set by the app). */
+  paint: Paint = { kind: 'color', color: '#e9e5dc' };
+  /** Alt-click with the paint tool picked up a surface's paint. */
+  onPaintPick: (p: Paint) => void = () => {};
+  /** The next paint-tool click picks up a surface's paint (like Alt-click). */
+  pickOnce = false;
+  onPickOnceChange: (on: boolean) => void = () => {};
+  /** The surface under the pointer, labelled, at the pointer (client px); null when there's none. */
+  onSurfaceHover: (h: { title: string; action: string; x: number; y: number } | null) => void = () => {};
+  /** The paint tool is showing its paint on the surface under the pointer (an open gesture). */
+  private previewing = false;
+  private paintKey = '';
 
   /** Model being placed by the 'place' tool, and its yaw (degrees). */
   placeAsset: string | null = null;
@@ -197,6 +214,10 @@ export class Editor {
       this.objects.moveGhost(null, this.ghostYaw);
       this.cursor = null;
       this.hoverWall = null;
+      this.pointer = null;
+      this.endPreview();
+      this.setHover(null);
+      this.onSurfaceHover(null);
       this.dirty = true;
     });
     on(window, 'keydown', (e) => this.onKey(e));
@@ -221,6 +242,13 @@ export class Editor {
   }
 
   setTool(t: Tool) {
+    this.endPreview();
+    if (this.pickOnce) {
+      this.pickOnce = false;
+      this.onPickOnceChange(false);
+    }
+    this.setHover(null);
+    this.onSurfaceHover(null);
     if (store.inGesture) store.cancel();
     this.drag = null;
     this.draft = [];
@@ -230,7 +258,8 @@ export class Editor {
     if (t !== 'place') this.placeAsset = null;
     this.objects.showGhost(t === 'place' ? this.placeAsset : null);
     const inWall = this.viewer.viewMode === 'wall' && (t === 'door' || t === 'window');
-    if (t !== 'select' && t !== 'place' && this.viewer.viewMode !== 'plan' && !inWall) this.viewer.setView('plan');
+    if (t !== 'select' && t !== 'place' && t !== 'paint' && this.viewer.viewMode !== 'plan' && !inWall) this.viewer.setView('plan');
+    if (t === 'paint' && this.viewer.viewMode === 'play') this.viewer.setView('orbit');
     this.wallCursor = null;
     this.dirty = true;
     this.onToolChange(t);
@@ -270,8 +299,8 @@ export class Editor {
     if (this.op) this.finishOp(false);
     const sel = store.selection;
     const keepOpening = sel?.roomId === roomId && sel.openingId && room.openings.find((o) => o.id === sel.openingId)?.wall === wall;
-    if (!keepOpening) store.select({ roomId });
-    if (this.tool !== 'select' && this.tool !== 'door' && this.tool !== 'window') this.setTool('select');
+    if (!keepOpening) store.select({ roomId, wall });
+    if (this.tool !== 'select' && this.tool !== 'door' && this.tool !== 'window' && this.tool !== 'paint') this.setTool('select');
     this.wallView = { roomId, wall };
     this.densityKey = this.suggestKey = '';
     this.viewer.setWallFrame(wallFrameOf(room, wall));
@@ -422,7 +451,7 @@ export class Editor {
     }
     if (u >= 0 && u <= len && y >= 0 && y <= room.height) {
       this.downPicked = true;
-      store.select({ roomId: room.id });
+      store.select({ roomId: room.id, wall });
     }
   }
 
@@ -570,8 +599,10 @@ export class Editor {
           ? plan
             ? 'Drag the opening to slide it, or its ends to resize it (Alt: both ends) · G move · S resize · Delete removes it'
             : "Drag the frame's edges to resize (Alt: both sides), its middle to slide it, even onto the next wall · G move · S resize · Delete removes it"
-          : sel?.roomId && !plan
-            ? 'Drag the corners, the handles on the walls, or the height handle · G move · R turn · Delete removes it'
+          : sel?.roomId && sel.wall !== undefined
+            ? 'Wall selected: name it, colour it or give it a material on the right · click another wall of the room · double-click to face it · Esc: back to the room'
+            : sel?.roomId && !plan
+            ? 'Click a wall to select just that wall · drag the corners, the handles on the walls, or the height handle · G move · R turn · Delete removes it'
             : 'Click a room, wall, corner, opening or model · Shift+A adds a room, door, window or model · Shift-drag a room to move it with its scan and connected rooms · double-click a wall to add a corner · Alt-click a corner to remove it',
       room: this.draft.length
         ? `Click to add corners · click the first corner or press Enter to finish · Backspace undoes a corner · Shift: any angle · Alt: no snapping`
@@ -579,6 +610,7 @@ export class Editor {
       door: this.viewer.viewMode === 'wall' ? 'Click on the wall to add a door (Shift: several) · Esc when done' : 'Click on a wall to add a door · Esc when done',
       window: this.viewer.viewMode === 'wall' ? 'Click on the wall to add a window (Shift: several) · Esc when done' : 'Click on a wall to add a window · Esc when done',
       place: 'Click to place the model (on the floor or on top of another model) · Q / E rotate 15° · Shift-click to place several · Esc to stop',
+      paint: `Painting with ${paintName(store.project, this.paint)}: click a wall, floor or ceiling · Shift-click: every wall of the room · Alt-click: pick up a surface's paint · the scan is hidden meanwhile · Esc when done`,
     };
     this.onHint(h[this.tool]);
   }
@@ -740,7 +772,7 @@ export class Editor {
     if (!this.sceneActive || e.button !== 0) return;
     this.downAt = { x: e.clientX, y: e.clientY, button: e.button };
     this.downPicked = false;
-    if (this.tool === 'place') return; // placed on click (pointerup)
+    if (this.tool === 'place' || this.tool === 'paint') return; // placed / painted on click (pointerup)
 
     if (this.rectDone && this.viewer.viewMode === 'orbit') {
       // Drawing a rectangle in 3D: on the wall under the pointer.
@@ -845,7 +877,9 @@ export class Editor {
     }
     const ed = this.hitEdge(p);
     if (ed) {
-      store.select({ roomId: ed.room.id });
+      // A wall of the selected room: that wall (it can still be dragged).
+      const same = store.selection?.roomId === ed.room.id && !store.selection.openingId;
+      store.select(same ? { roomId: ed.room.id, wall: ed.index } : { roomId: ed.room.id });
       this.drag = { kind: 'edge', roomId: ed.room.id, index: ed.index, start: p, base: ed.room.outline };
       store.begin();
       this.capture(e);
@@ -884,7 +918,10 @@ export class Editor {
       const already = sel?.openingId === hit.opening.id;
       store.select({ roomId: hit.room.id, openingId: hit.opening.id });
       if (already) this.startOpeningDrag(hit.room, hit.opening, 'body', e);
-    } else if (sel?.roomId !== hit.room.id || sel.openingId) {
+    } else if (sel?.roomId === hit.room.id && hit.wall !== undefined) {
+      // The room is selected already: this click picks one of its walls.
+      if (sel.wall !== hit.wall || sel.openingId) store.select({ roomId: hit.room.id, wall: hit.wall });
+    } else if (sel?.roomId !== hit.room.id || sel.openingId || sel.wall !== undefined) {
       store.select({ roomId: hit.room.id });
     }
   }
@@ -1078,9 +1115,14 @@ export class Editor {
       this.objects.moveGhost(this.objects.surfaceAt(e.clientX, e.clientY), this.ghostYaw);
       return;
     }
+    if (this.tool === 'paint') {
+      if (e.buttons === 0) this.paintHover(e);
+      return;
+    }
     const el = this.viewer.renderer.domElement;
     if (this.tool === 'select' && e.buttons === 0) {
       const c = this.canvasPoint(e);
+      this.selectHover(e);
       if (this.gizmo.hoverAt(c.x, c.y)) {
         el.style.cursor = 'pointer';
         return;
@@ -1281,6 +1323,7 @@ export class Editor {
     if (!this.sceneActive || !down || e.button !== 0) return;
     const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4;
     if (moved) return;
+    if (this.tool === 'paint') return this.paintClick(e);
     if (this.tool === 'place') return this.placeObject(e);
     if (!this.planActive) {
       if (this.viewer.viewMode === 'wall' && (this.tool === 'door' || this.tool === 'window')) return this.placeWallOpening(e, this.tool);
@@ -1401,7 +1444,10 @@ export class Editor {
     this.mods.shift = e.shiftKey;
     this.mods.alt = e.altKey;
     this.mods.ctrl = e.ctrlKey;
-    if (changed) this.dirty = true;
+    if (changed) {
+      this.dirty = true;
+      if (this.tool === 'paint' && this.pointer && !(e instanceof PointerEvent)) this.paintHover({ clientX: this.pointer.x, clientY: this.pointer.y });
+    }
   }
 
   private onKey(e: KeyboardEvent) {
@@ -1410,6 +1456,8 @@ export class Editor {
     if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA')) return;
     if (this.viewer.viewMode === 'play') return;
     const mod = e.metaKey || e.ctrlKey;
+    // The paint preview is an open gesture: other keys must not land in it.
+    if (this.previewing && !['Shift', 'Alt', 'Control', 'Meta'].includes(e.key)) this.endPreview();
 
     if (this.op) {
       // Everything goes to the running operation (no undo, delete or tool keys meanwhile).
@@ -1485,10 +1533,13 @@ export class Editor {
       if (this.rectDone) this.cancelPhotoRect();
       else if (this.tool !== 'select') this.setTool('select');
       else if (this.viewer.viewMode === 'wall') {
-        // Opening → its room → back to 3D.
-        if (store.selection?.openingId) store.select({ roomId: store.selection.roomId! });
-        else if (store.selection?.featureId && this.wallView) store.select({ roomId: this.wallView.roomId });
+        // Opening → its wall → back to 3D.
+        const wv = this.wallView;
+        if ((store.selection?.openingId || store.selection?.featureId) && wv) store.select({ roomId: wv.roomId, wall: wv.wall });
         else this.exitWall();
+      } else if (store.selection?.roomId && (store.selection.wall !== undefined || store.selection.openingId)) {
+        // Wall or opening → its room.
+        store.select({ roomId: store.selection.roomId });
       } else store.select(null);
       return;
     }
@@ -1498,8 +1549,175 @@ export class Editor {
       return;
     }
     if (k === 'v') this.setTool('select');
+    else if (k === 'b') this.setTool(this.tool === 'paint' ? 'select' : 'paint');
     else if (k === 'd') this.setTool('door');
     else if (k === 'w') this.setTool('window');
+  }
+
+  // ------------------------------------------------------------- surfaces
+
+  /** The highlighted surface (shared with the outliner). */
+  private setHover(ref: SurfaceRef | null) {
+    if (sameSurface(store.hover, ref)) return;
+    store.hover = ref;
+    this.dirty = true;
+  }
+
+  private label(ref: SurfaceRef | null, e: { clientX: number; clientY: number }, action: string) {
+    const room = ref && store.room(ref.roomId);
+    this.onSurfaceHover(room ? { title: surfaceTitle(room, ref.surface), action, x: e.clientX, y: e.clientY } : null);
+  }
+
+  /** The surface under the pointer, for the paint tool. */
+  private surfaceAt(e: { clientX: number; clientY: number }): SurfaceRef | null {
+    const mode = this.viewer.viewMode;
+    if (mode === 'plan') {
+      const p = this.viewer.pickFloor(e.clientX, e.clientY);
+      if (!p) return null;
+      const ed = this.hitEdge(p, 10);
+      if (ed) return { roomId: ed.room.id, surface: ed.index };
+      const room = this.hitRoom(p);
+      return room ? { roomId: room.id, surface: 'floor' } : null;
+    }
+    if (mode === 'wall') {
+      const at = this.wallAt(e);
+      if (!at || at.u < 0 || at.u > edge(at.room.outline, at.wall).length || at.y < 0 || at.y > at.room.height) return null;
+      return { roomId: at.room.id, surface: at.wall };
+    }
+    if (mode !== 'orbit') return null;
+    const hit = pickSurface(store.project.rooms, this.viewer.rayAt(e.clientX, e.clientY), this.viewer.sectionCut);
+    return hit ? { roomId: hit.room.id, surface: hit.surface } : null;
+  }
+
+  /** Select tool, 3D view: light up the wall of the selected room a click would select. */
+  private selectHover(e: PointerEvent) {
+    const sel = store.selection;
+    let ref: SurfaceRef | null = null;
+    if (this.viewer.viewMode === 'orbit' && sel?.roomId && !this.rectDone) {
+      const hit = pick3d(store.project.rooms, this.viewer.rayAt(e.clientX, e.clientY), this.viewer.sectionCut);
+      if (hit && hit.room.id === sel.roomId && hit.wall !== undefined && !hit.opening) ref = { roomId: hit.room.id, surface: hit.wall };
+    }
+    this.setHover(ref);
+    const picked = ref && sel?.wall === ref.surface;
+    this.label(ref, e, picked ? 'Selected · double-click to face it' : 'Click to select this wall');
+  }
+
+  /** Paint tool: highlight the surface under the pointer and show the paint on it (not yet an undo step). */
+  private paintHover(e: { clientX: number; clientY: number }) {
+    if (this.previewing && !store.inGesture) this.previewing = false; // undone meanwhile
+    const ref = this.surfaceAt(e);
+    const room = ref && store.room(ref.roomId);
+    this.setHover(ref);
+    const all = !!ref && typeof ref.surface === 'number' && this.mods.shift;
+    const what = paintName(store.project, this.paint);
+    const picking = this.mods.alt || this.pickOnce;
+    this.label(ref, e, picking ? 'Click: pick up its paint' : all ? `Click: paint every wall with ${what}` : `Click: paint with ${what}`);
+    const key = ref && room && !picking ? JSON.stringify([ref, all, this.paint]) : '';
+    if (key === this.paintKey && (this.previewing || !key)) return;
+    this.endPreview();
+    this.paintKey = key;
+    if (!key || !ref) return;
+    const next = paintSurface(store.project, ref, this.paint, all);
+    if (next === store.project) return;
+    store.begin();
+    store.set(next);
+    this.previewing = true;
+  }
+
+  /** Take the preview off again. */
+  private endPreview() {
+    if (this.previewing && store.inGesture) store.cancel();
+    this.previewing = false;
+    this.paintKey = '';
+  }
+
+  /** Paint tool click: keep the preview (one undo step), or Alt: pick up the surface's paint. */
+  private paintClick(e: PointerEvent) {
+    const ref = this.surfaceAt(e);
+    if (!ref) return;
+    if (e.altKey || this.pickOnce) {
+      this.endPreview();
+      if (this.pickOnce) {
+        this.pickOnce = false;
+        this.onPickOnceChange(false);
+      }
+      const room = store.room(ref.roomId);
+      if (!room) return;
+      const color = typeof ref.surface === 'number' ? wallColor(room, ref.surface) : roomColors(room)[ref.surface];
+      this.paint = paintOf(room, ref.surface, color);
+      this.onPaintPick(this.paint);
+      this.hint();
+      return;
+    }
+    this.paintHover(e);
+    if (this.previewing) {
+      store.end();
+      this.previewing = false;
+    }
+  }
+
+  /** Surfaces to light up: the selected wall, and the one under the pointer (every wall with Shift while painting). */
+  private surfaceMarks(): { room: Room; surface: SurfaceRef['surface']; hot: boolean }[] {
+    const out: { room: Room; surface: SurfaceRef['surface']; hot: boolean }[] = [];
+    const sel = store.selection;
+    const sr = sel?.roomId && sel.wall !== undefined ? store.room(sel.roomId) : undefined;
+    if (sr && sel!.wall! < sr.outline.length) out.push({ room: sr, surface: sel!.wall!, hot: false });
+    const h = store.hover;
+    const hr = h && store.room(h.roomId);
+    if (h && hr) {
+      if (this.tool === 'paint' && this.mods.shift && !this.mods.alt && !this.pickOnce && typeof h.surface === 'number') hr.outline.forEach((_, i) => out.push({ room: hr, surface: i, hot: true }));
+      else if (typeof h.surface !== 'number' || h.surface < hr.outline.length) out.push({ room: hr, surface: h.surface, hot: true });
+    }
+    return out;
+  }
+
+  private markMats = new Map<string, THREE.Material>();
+  private markMat(kind: 'fill' | 'line', color: number, opacity = 1) {
+    const key = `${kind}/${color}/${opacity}`;
+    let m = this.markMats.get(key);
+    if (!m) {
+      m =
+        kind === 'fill'
+          ? new THREE.MeshBasicNodeMaterial({ color, opacity, transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide, toneMapped: false })
+          : new THREE.LineBasicNodeMaterial({ color, transparent: true, depthTest: false, depthWrite: false, toneMapped: false });
+      this.markMats.set(key, m);
+    }
+    return m;
+  }
+
+  /**
+   * 3D view: a tint and an outline over each marked surface. Drawn over
+   * everything: scan points lie on the walls and would hide it, and the
+   * surface under the pointer is the nearest there anyway.
+   */
+  private drawSurfaceMarks() {
+    const g = this.viewer.overlay3d;
+    const painting = this.tool === 'paint';
+    for (const m of this.surfaceMarks()) {
+      const { room } = m;
+      const top = Math.min(room.height, this.viewer.sectionCut);
+      let ring: THREE.Vector3[];
+      let tris: THREE.Vector3[];
+      if (typeof m.surface === 'number') {
+        const i = m.surface, len = edge(room.outline, i).length;
+        const P = (u: number, y: number) => wallPoint(room, i, u, y, 0.004);
+        ring = [P(0, 0), P(len, 0), P(len, top), P(0, top)];
+        tris = [ring[0], ring[1], ring[2], ring[0], ring[2], ring[3]];
+      } else {
+        const y = m.surface === 'floor' ? 0.004 : top - 0.004;
+        ring = room.outline.map((v) => new THREE.Vector3(v.x, y, v.z));
+        const idx = THREE.ShapeUtils.triangulateShape(room.outline.map((v) => new THREE.Vector2(v.x, v.z)), []);
+        tris = idx.flat().map((k) => ring[k]);
+      }
+      const fill = new THREE.Mesh(new THREE.BufferGeometry().setFromPoints(tris), this.markMat('fill', m.hot ? COLORS.hover : COLORS.selected, m.hot ? (painting ? 0.12 : 0.35) : 0.2));
+      fill.renderOrder = 18;
+      fill.frustumCulled = false;
+      g.add(fill);
+      const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([...ring, ring[0]]), this.markMat('line', m.hot ? COLORS.hover : COLORS.selected));
+      line.renderOrder = 19;
+      line.frustumCulled = false;
+      g.add(line);
+    }
   }
 
   // ------------------------------------------------------------------ drawing
@@ -1593,6 +1811,7 @@ export class Editor {
         this.labels.push({ x: lp.x, y: lp.y, z: lp.z, text: `${fmtLen(Math.abs(b.u - a.u))} × ${fmtLen(Math.abs(b.y - a.y))}`, strong: true });
       }
     }
+    if (!wall) this.drawSurfaceMarks();
     if (this.tool !== 'select') return;
     let { handles, lines, labels } = buildHandles(store.project, store.selection, this.viewer.sectionCut);
     if (wall) {
@@ -1826,6 +2045,19 @@ export class Editor {
           this.labels.push({ x: lp.x, z: lp.z, text: fmtLen(e.length) });
         }
         if (!sel?.openingId) for (const v of room.outline) square(v, HANDLE_PX, COLORS.handle);
+      }
+    }
+
+    // The selected wall and the surface under the pointer.
+    for (const m of this.surfaceMarks()) {
+      const { room } = m;
+      if (typeof m.surface === 'number') {
+        const e = edge(room.outline, m.surface);
+        const w = (m.hot ? 7 : 5) * wpp;
+        quad([e.a, e.b, add(e.b, scale(e.normal, -w)), add(e.a, scale(e.normal, -w))], m.hot ? COLORS.hover : COLORS.selected, m.hot ? 0.8 : 0.6);
+      } else if (m.surface === 'floor') {
+        const idx = THREE.ShapeUtils.triangulateShape(room.outline.map((v) => new THREE.Vector2(v.x, v.z)), []);
+        for (const [a, b, c] of idx) quad([room.outline[a], room.outline[b], room.outline[c], room.outline[c]], COLORS.hover, 0.15);
       }
     }
 

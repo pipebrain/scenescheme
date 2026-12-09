@@ -201,6 +201,40 @@ export function pick3d(rooms: Room[], ray: THREE.Ray, cut: number): { room: Room
 }
 
 /**
+ * The surface a ray meets first: a wall (seen from inside or out: the outer
+ * face counts as its wall), the floor, or the ceiling (if it's showing).
+ * Doors and windows are holes: the ray goes on through them.
+ */
+export function pickSurface(rooms: Room[], ray: THREE.Ray, cut: number, ceilings = true): { room: Room; surface: number | 'floor' | 'ceiling'; t: number; u?: number; y?: number } | null {
+  let best: { room: Room; surface: number | 'floor' | 'ceiling'; t: number; u?: number; y?: number } | null = null;
+  const take = (room: Room, surface: number | 'floor' | 'ceiling', t: number, u?: number, y?: number) => {
+    if (t > 0 && (!best || t < best.t)) best = { room, surface, t, u, y };
+  };
+  for (const room of rooms) {
+    if (room.outline.length < 3) continue;
+    const top = Math.min(room.height, cut);
+    for (let i = 0; i < room.outline.length; i++) {
+      const hit = wallHit(room, i, ray);
+      if (!hit) continue;
+      const len = edge(room.outline, i).length;
+      if (hit.u < 0 || hit.u > len || hit.y < 0 || hit.y > top) continue;
+      const inHole = room.openings.some((raw) => {
+        if (raw.wall !== i) return false;
+        const o = clampOpening(room, raw);
+        return Math.abs(hit.u - o.offset) <= o.width / 2 && hit.y >= o.sill && hit.y <= o.sill + o.height;
+      });
+      if (!inHole) take(room, i, hit.t, hit.u, hit.y);
+    }
+    for (const [y, surface] of [[0, 'floor'], [room.height, 'ceiling']] as const) {
+      if (surface === 'ceiling' && (!ceilings || room.height > cut)) continue;
+      const f = ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -y), new THREE.Vector3());
+      if (f && pointInPolygon({ x: f.x, z: f.z }, room.outline)) take(room, surface, f.distanceTo(ray.origin));
+    }
+  }
+  return best;
+}
+
+/**
  * Resize an opening by one of its edges: `u` is the new position along the
  * wall (left / right), `y` the new height above the floor (top / bottom).
  * `symmetric` (Alt) moves both sides about the centre.

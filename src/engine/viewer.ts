@@ -124,6 +124,8 @@ export class Viewer {
   private mats: RoomMaterials;
   /** Materials per set of room colours (rooms with the same colours share them). */
   private roomMats = new Map<string, RoomMaterials>();
+  /** Wall materials in the colours of walls with their own, by colour. */
+  private wallTints = new Map<string, THREE.Material>();
   private sun: THREE.DirectionalLight;
   private hemi: THREE.HemisphereLight;
   private shadows = true;
@@ -536,17 +538,25 @@ export class Viewer {
     const shares = sharedWalls(rooms);
     const used = new Set<string>();
     const byId = new Map(rooms.map((r) => [r.id, r]));
-    const neighbourWall = (id: string) => {
+    const usedTints = new Set<string>();
+    /** A wall with its own colour gets a material in it (shared by colour). */
+    const ownWall = (r: Room, i: number) => {
+      const hex = r.wallInfo?.[i]?.color;
+      if (!hex || hex === roomColors(r).walls) return undefined;
+      usedTints.add(hex);
+      return this.wallTint(hex);
+    };
+    const neighbourWall = (id: string, wall: number) => {
       const n = byId.get(id);
       if (!n) return undefined;
       const { key, mats } = this.matsFor(n);
       used.add(key);
-      return mats.wall;
+      return ownWall(n, wall) ?? mats.wall;
     };
     for (const r of rooms) {
       const { key, mats } = this.matsFor(r);
       used.add(key);
-      const g = buildRoom(r, mats, r.id === selectedId, { share: shares.get(r.id), neighbourWall });
+      const g = buildRoom(r, mats, r.id === selectedId, { share: shares.get(r.id), neighbourWall, wallMaterial: (i) => ownWall(r, i) });
       g.traverse((o) => {
         const part = o.name;
         o.castShadow = part === PART.walls; // not ceilings: light comes in from above
@@ -558,6 +568,11 @@ export class Viewer {
       if (used.has(key)) continue;
       for (const x of [m.wall, m.floor, m.ceiling]) x.dispose();
       this.roomMats.delete(key);
+    }
+    for (const [hex, m] of this.wallTints) {
+      if (usedTints.has(hex)) continue;
+      m.dispose();
+      this.wallTints.delete(hex);
     }
     this.fitShadow();
     this.updateVisibility();
@@ -581,15 +596,35 @@ export class Viewer {
     return { key, mats };
   }
 
+  /** A wall material in a wall's own colour. */
+  private wallTint(hex: string): THREE.Material {
+    let m = this.wallTints.get(hex);
+    if (!m) {
+      const k = this.mats.wall.clone() as THREE.MeshStandardNodeMaterial;
+      k.color.set(hex);
+      this.styleSurfaces([[k, true]]);
+      this.wallTints.set(hex, k);
+      m = k;
+    }
+    return m;
+  }
+
   /** Apply the section cut and the model style (solid / ghost) to a set of room materials. */
   private styleRoomMaterials(m: RoomMaterials) {
-    const ghost = this.modelStyle === 'ghost';
-    const parts: [THREE.Material, boolean][] = [
+    this.styleSurfaces([
       [m.wall, true],
       [m.wallSelected, true],
       [m.ceiling, true],
       [m.floor, false], // the floor is at y = 0: never cut
-    ];
+    ]);
+    const glass = m.glass as THREE.MeshStandardNodeMaterial;
+    glass.opacityNode = step(positionWorld.y, this.cutY).mul(glass.opacity);
+    glass.alphaTest = 0.5 * glass.opacity;
+  }
+
+  /** Section cut (when `cut`) and model style on surface materials. */
+  private styleSurfaces(parts: [THREE.Material, boolean][]) {
+    const ghost = this.modelStyle === 'ghost';
     for (const [mat, cut] of parts) {
       const nm = mat as THREE.MeshStandardNodeMaterial;
       nm.transparent = ghost;
@@ -603,9 +638,6 @@ export class Viewer {
       }
       nm.needsUpdate = true;
     }
-    const glass = m.glass as THREE.MeshStandardNodeMaterial;
-    glass.opacityNode = step(positionWorld.y, this.cutY).mul(glass.opacity);
-    glass.alphaTest = 0.5 * glass.opacity;
   }
 
   /** Shadows on or off (they cost a second render of the scene from the light). */
@@ -634,6 +666,7 @@ export class Viewer {
     this.modelStyle = style;
     this.styleRoomMaterials(this.mats);
     for (const m of this.roomMats.values()) this.styleRoomMaterials(m);
+    this.styleSurfaces([...this.wallTints.values()].map((m) => [m, true]));
     this.sun.castShadow = this.shadows && style === 'solid';
     this.updateVisibility();
   }

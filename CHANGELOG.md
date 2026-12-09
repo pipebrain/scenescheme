@@ -18,6 +18,17 @@
 - **Sky room (3D sky):** a room built at small scale as the view outside, drawn behind
   everything in play from a camera at your position ÷ its scale, so it moves a little as you
   walk. Its own sky surfaces show the panorama (one level only).
+- **Walls one at a time:** with a room selected, a click selects one of its walls (in 3D, the
+  plan or the outliner, which lists the selected room's walls). The wall under the pointer lights
+  up with its name first, and the outliner and the view light each other up. A wall has its own
+  name, colour and material; walls are named for the side of the room they face
+  (`Room 1 · Wall 3 · north · 4.20 m`) until you name them. Adding or removing a corner keeps
+  them on the right walls (fixes per-wall materials moving to the next wall).
+- **Paint tool** (`B`): point at a wall, floor or ceiling to see the paint on it, click to paint;
+  `Shift` for every wall, `Alt` to pick up a surface's paint. Swatches: the project's colours,
+  more colours, any colour, the sky, the tiling materials, and the room's own.
+- Export: walls with their own colour get their own material; rooms list their walls
+  (`extras.walls`: name, facing, colour).
 - Fixed: scan points vanished in orthographic views (the 3D view's axis views and the plan
   view's *Trace over: points*).
 - Stopping play with `Esc` goes back to the view you had before, orthographic included; `Enter`

@@ -25,12 +25,14 @@ Laid out like Blender, in five steps from scan to export:
   *Wall* switch, *Play* and *Export*. A step opens its page in the properties panel; selecting
   something moves to the step it belongs to
 - **Outliner** (left): scans, rooms with their doors and windows, models, features and materials.
-  Click one to select it; `+` on a group adds one. *Stored here* sits at the bottom
+  Click one to select it; `+` on a group adds one. A selected room lists its walls: point at one
+  to light it up in the view, click to select it, double-click to rename it. *Stored here* sits
+  at the bottom
 - **Properties** (right): the settings of what's selected, or the current step's page when nothing
   is. Expert settings (the scan's up axis, voxel size and cut height, a model's play physics, …)
   fold away under *Advanced* sections, which remember whether you opened them
 - **On the view:** its name in the corner (*User perspective*, *Top orthographic*, …); a tool
-  palette (select, move, rotate, scale, transform, then room, door, window, model); an axis gizmo
+  palette (select, move, rotate, scale, transform, then room, door, window, paint, model); an axis gizmo
   and view buttons on the right; *Statistics* (from the status bar or *View*): points, timings,
   frame rate, the model's size
 - **Camera (Blender's numpad):** click an axis on the gizmo, or `1` / `3` / `7` for front, right and
@@ -246,21 +248,45 @@ Not yet: picking things up and carrying them, stairs between floors, see-through
   continues past the opposite edges (*Edge blend*), so it repeats without seams even when the
   pins are a little off. *Repeat 3 × 3* shows it tiled, with *Seams* marking the tile edges
 - Lay it from the material (*Put on Room 1: Floor / Walls / Ceiling*) or in the Room panel's
-  *Materials* (floor, walls, ceiling), each with a *Turn* (⟲ 90°) and a *Shift* in cm. One wall
-  can have its own material, or none, in the wall view's panel
+  *Materials* (floor, walls, ceiling), each with a *Turn* (⟲ 90°) and a *Shift* in cm, or with the
+  paint tool. One wall can have its own material, or none, in its own panel (select the wall)
 - A material goes over the room's colour and replaces the scan texture on that surface; photos go
   over materials. Materials are saved with the project; their images go into `.scan2scene` files
 - Export (glTF): a mesh per surface (`Room 1 Floor Oak`) just in front of it, with a repeating
   JPEG tile (up to 2048 px) and UVs counted in tiles, so Blender, Godot and Unity lay it at the
   same size and direction. `extras` hold the tile size, turn and shift
 
+**Walls one at a time:**
+
+- With a room selected, click one of its walls in 3D (or in the plan, or its row in the outliner)
+  to select just that wall; the wall under the pointer lights up first, with its name. `Esc` goes
+  back to the room. Its panel has a *Name*, its own *Colour* (over the room's wall colour) and
+  *Material* (over the room's walls' material), and *Face this wall* for the wall view
+- Walls are named for the side of the room they're on, north being up in the top view:
+  `Room 1 · Wall 3 · north · 4.20 m`. Give one a name (*Fireplace wall*) and it's called that
+  everywhere: the outliner, panels, the wall view, the export
+- Adding or removing a corner keeps each wall's name, colour and material on the same wall (both
+  halves of a split wall keep the colour and material; the name stays on the first)
+
+**Paint** (`B`, or the bucket in the tool palette):
+
+- Point at a wall, floor or ceiling: it lights up, a label says which one, and it shows the paint
+  before you click. Click to paint it (one undo step). `Shift`-click paints every wall of the room;
+  `Alt`-click (or the picker in the bar) picks up a surface's paint
+- The bar's swatches: the colours already in the project first, a few more, any colour (`+`), the
+  *Sky*, every tiling material, and *the room's* (takes a wall back to its room's colour and
+  material). Works in 3D, the plan and the wall view. The scan is hidden while you paint, since
+  its points lie on the walls and would hide the paint; it comes back after
+- Export: each wall with its own colour gets its own material (`Wall #9db4c6`); the room's
+  `extras.walls` lists every wall's `name`, `facing` and `color`, in outline order
+
 **Sky:**
 
 - *Sky* in the *Details* step: *Panorama…* (an equirectangular photo, twice as wide as high: JPEG,
   PNG or WebP) or *Plain sky* (a painted blue sky over a grey-green ground). *Turn* and
   *Brightness*; *Save…* gets the panorama back out, e.g. for Blender's World background
-- Give any wall, floor or ceiling the *Sky* material (in the room's properties, or one wall in the
-  wall view's panel): it shows the sky in the direction you look through it, like a window onto
+- Give any wall, floor or ceiling the *Sky* material (paint it with *Sky*, or pick it in the room's
+  or the wall's properties): it shows the sky in the direction you look through it, like a window onto
   the far distance. Play shows the sky outside the windows and doorways too, and the two line up
 - *Sky room* (a 3D sky, under *Advanced* in the Sky panel): build the view outside as a room of
   its own at small scale (hills, a street, trees, a scan of the garden) and pick it. In play it's
@@ -307,9 +333,9 @@ Not yet: picking things up and carrying them, stairs between floors, see-through
 
 ### Keys
 
-`V` select · `Shift+A` add (Room, Door, Window, Model, Feature on a wall, Free plane) · `D` door · `W` window · `M` models ·
+`V` select · `Shift+A` add (Room, Door, Window, Model, Feature on a wall, Free plane) · `D` door · `W` window · `B` paint · `M` models ·
 `P` plan/3D · `Delete` remove · `Enter` finish room · `Backspace` remove last corner ·
-`Esc` cancel · wall view: `[` / `]` previous / next wall, `Esc` back to 3D · `?` all the keys
+`Esc` cancel (a selected wall: back to its room) · wall view: `[` / `]` previous / next wall, `Esc` back to 3D · `?` all the keys
 
 Camera: `1` / `3` / `7` front, right, top (`Ctrl`: the other side) · `5` perspective/orthographic ·
 `F` / `Home` frame all · `.` frame selected · `/` focus

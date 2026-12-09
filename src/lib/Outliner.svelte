@@ -5,6 +5,9 @@
   import { store } from '../model/store.svelte';
   import { signedArea } from '../model/geometry';
   import { scans } from '../scans.svelte';
+  import { wallDetail, wallName } from '../model/walls';
+  import { wallColor } from '../engine/roomMesh';
+  import type { Room } from '../model/types';
   import Icon, { type IconName } from './Icon.svelte';
 
   interface Props {
@@ -27,6 +30,21 @@
   const fmtPts = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
   const sel = $derived(store.selection);
   const label = (kind: string) => kind[0].toUpperCase() + kind.slice(1);
+
+  /** The wall being renamed in place (double-click a wall's row). */
+  let renaming = $state<{ roomId: string; wall: number } | null>(null);
+
+  function rename(r: Room, wall: number, value: string) {
+    renaming = null;
+    const name = value.trim();
+    if (name === wallName(r, wall)) return;
+    store.setWallInfo(r.id, wall, { name: name === `Wall ${wall + 1}` ? undefined : name || undefined });
+  }
+
+  function focusSelect(el: HTMLInputElement) {
+    el.focus();
+    el.select();
+  }
 </script>
 
 {#snippet head(title: string, count: number, addTitle: string, onAdd: (() => void) | null, file?: { accept: string })}
@@ -81,10 +99,49 @@
 
   {@render head('Rooms', store.project.rooms.length, 'Trace a room (Shift+A, R)', onAddRoom)}
   {#each store.project.rooms as r (r.id)}
-    {@render row('room', r.name, `${Math.abs(signedArea(r.outline)).toFixed(1)} m²`, sel?.roomId === r.id && !sel.openingId, 0, () => store.select({ roomId: r.id }))}
+    {@render row('room', r.name, `${Math.abs(signedArea(r.outline)).toFixed(1)} m²`, sel?.roomId === r.id && !sel.openingId && sel.wall === undefined, 0, () => store.select({ roomId: r.id }))}
+    {#if sel?.roomId === r.id}
+      <!-- The selected room's walls: hover one to find it in the view, click to select it, double-click to rename it. -->
+      {#each r.outline as _, i (i)}
+        {@const active = sel.wall === i}
+        {@const hot = store.hover?.roomId === r.id && store.hover.surface === i}
+        <li>
+          {#if renaming?.roomId === r.id && renaming.wall === i}
+            <input
+              class="rename"
+              value={wallName(r, i)}
+              aria-label="Name of wall {i + 1}"
+              use:focusSelect
+              onkeydown={(e) => {
+                if (e.key === 'Enter') rename(r, i, e.currentTarget.value);
+                else if (e.key === 'Escape') renaming = null;
+                e.stopPropagation();
+              }}
+              onblur={(e) => renaming && rename(r, i, e.currentTarget.value)}
+            />
+          {:else}
+            <button
+              class="row d1 wallrow"
+              class:active
+              class:hot
+              aria-pressed={active}
+              title="{wallName(r, i)} · {wallDetail(r, i)} · double-click to rename"
+              onclick={() => store.select({ roomId: r.id, wall: i })}
+              ondblclick={() => (renaming = { roomId: r.id, wall: i })}
+              onpointerenter={() => (store.hover = { roomId: r.id, surface: i })}
+              onpointerleave={() => store.hover?.roomId === r.id && store.hover.surface === i && (store.hover = null)}
+            >
+              <span class="chip" style:background={wallColor(r, i)} aria-hidden="true"></span>
+              <span class="name">{wallName(r, i)}</span>
+              <small>{wallDetail(r, i)}</small>
+            </button>
+          {/if}
+        </li>
+      {/each}
+    {/if}
     {#each r.openings as o (o.id)}
       {@const n = r.openings.filter((x) => x.kind === o.kind).findIndex((x) => x.id === o.id) + 1}
-      {@render row(o.kind === 'door' ? 'door' : 'window', `${label(o.kind)} ${n}`, `wall ${o.wall + 1}`, sel?.openingId === o.id, 1, () => store.select({ roomId: r.id, openingId: o.id }))}
+      {@render row(o.kind === 'door' ? 'door' : 'window', `${label(o.kind)} ${n}`, wallName(r, o.wall), sel?.openingId === o.id, 1, () => store.select({ roomId: r.id, openingId: o.id }))}
     {/each}
   {/each}
 
@@ -165,6 +222,23 @@
   }
   .row.d1 {
     padding-left: 30px;
+  }
+  .wallrow.hot:not(.active) {
+    background-color: color-mix(in srgb, var(--selected-bg) 45%, transparent);
+  }
+  .chip {
+    width: 12px;
+    height: 12px;
+    flex: none;
+    border-radius: 3px;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 25%, transparent);
+  }
+  .rename {
+    flex: 1;
+    min-width: 0;
+    margin: 1px 0 1px 26px;
+    min-height: 28px;
+    font-size: 13px;
   }
   .row.active {
     background-color: var(--selected-bg);
