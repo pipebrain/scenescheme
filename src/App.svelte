@@ -697,6 +697,8 @@
     if (beforePlay) ({ cutOn, libraryOpen } = beforePlay);
     beforePlay = null;
     viewer?.setView('orbit');
+    // Esc (or play not starting) goes back to the view you had; Enter carries on from where you stopped.
+    if (!result) viewer?.restorePrePlay();
     if (quiet) return;
     if (!result) status = 'Stopped. Every model is back where it was.';
     else if (result.size) status = `Kept where ${result.size === 1 ? 'the model' : `the ${result.size} models`} ended up. Undo puts ${result.size === 1 ? 'it' : 'them'} back.`;

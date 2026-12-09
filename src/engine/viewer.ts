@@ -110,6 +110,11 @@ export class Viewer {
   /** One group per scan (transform = alignment) holding its point sprite. */
   private clouds = new Map<string, { group: THREE.Group; points: THREE.Sprite | null; positions: Float32Array | null; mesh: THREE.Object3D | null }>();
   private pointSize = uniform(0.02);
+  /**
+   * three.js sizes points by distance only for perspective cameras; for orthographic ones it reads
+   * the size as pixels. This turns metres into pixels there (1 for perspective), set every frame.
+   */
+  private orthoPointScale = uniform(1);
   /** World-space height above which points and walls are discarded (section cut). */
   private cutY = uniform(1e9);
   private grid: THREE.GridHelper;
@@ -130,6 +135,8 @@ export class Viewer {
   private snapped: { axis: AxisView; dir: THREE.Vector3 } | null = null;
   /** Orthographic only because of an axis view: orbiting away goes back to perspective (Blender's auto perspective). */
   private autoOrtho = false;
+  /** The 3D view as it was when play started, to go back to when play is stopped with Esc. */
+  private prePlay: { projection: Projection; snapped: { axis: AxisView; dir: THREE.Vector3 } | null; autoOrtho: boolean; target: THREE.Vector3; dir: THREE.Vector3; d: number } | null = null;
   /** A camera move under way (axis views, framing): eased over `dur` seconds. */
   private flight: { t: number; dur: number; t0: THREE.Vector3; t1: THREE.Vector3; d0: THREE.Vector3; turn: THREE.Quaternion; r0: number; r1: number } | null = null;
   private focus: Focus | null = null;
@@ -273,7 +280,7 @@ export class Viewer {
     const pos = instancedBufferAttribute(new THREE.InstancedBufferAttribute(positions, 3)) as unknown as THREE.Node<'vec3'>;
     material.positionNode = pos;
     // In focus mode the points outside the focus shrink, so they no longer hide it.
-    material.sizeNode = this.pointSize.mul(mix(float(0.3), float(1), this.focusKeep(modelWorldMatrix.mul(vec4(pos, 1)).xyz as unknown as THREE.Node<'vec3'>)));
+    material.sizeNode = this.pointSize.mul(this.orthoPointScale).mul(mix(float(0.3), float(1), this.focusKeep(modelWorldMatrix.mul(vec4(pos, 1)).xyz as unknown as THREE.Node<'vec3'>)));
     // Round splats, plus the section cut: alpha drops to 0 above cutY and alphaTest discards.
     const worldY = modelWorldMatrix.mul(vec4(pos, 1)).y;
     material.opacityNode = (shapeCircle() as unknown as THREE.Node<'float'>).mul(step(worldY, this.cutY));
@@ -357,7 +364,7 @@ export class Viewer {
     for (const id of [...this.clouds.keys()]) this.removeCloud(id);
   }
 
-  /** Point diameter in metres (rendered with perspective attenuation). */
+  /** Point diameter in metres (perspective views shrink it with distance, orthographic ones by zoom). */
   setPointSize(metres: number) {
     this.pointSize.value = metres;
   }
@@ -895,6 +902,19 @@ export class Viewer {
     this.orbit.update();
   }
 
+  /** After play: put the 3D view back as it was before play started (projection, axis view, framing). */
+  restorePrePlay() {
+    const s = this.prePlay;
+    this.prePlay = null;
+    if (!s || this.view !== 'orbit') return;
+    this.projection = s.projection;
+    this.placeOrbitCam(s.target, s.dir, s.d);
+    this.orbit.object = this.orbitCam;
+    this.orbit.update();
+    this.snapped = s.snapped;
+    this.autoOrtho = s.autoOrtho;
+  }
+
   /** Back to the raised three-quarter perspective view of everything. */
   resetView() {
     if (this.view === 'play') return;
@@ -1117,7 +1137,18 @@ export class Viewer {
     if (mode === this.view) return;
     const prev = this.view;
     this.flight = null;
-    // Play looks through the perspective camera.
+    if (mode === 'play' && prev === 'orbit') {
+      const target = this.orbit.target.clone();
+      this.prePlay = {
+        projection: this.projection,
+        snapped: this.snapped && { axis: this.snapped.axis, dir: this.snapped.dir.clone() },
+        autoOrtho: this.autoOrtho,
+        target,
+        dir: this.orbitCam.position.clone().sub(target).normalize(),
+        d: this.viewDistance(),
+      };
+    } else if (mode === 'play') this.prePlay = null;
+    // Play looks through the perspective camera: walking needs depth.
     if (mode === 'play' && this.projection === 'orthographic') this.setProjection('perspective');
     if (prev === 'play') {
       // Orbit around a point a little ahead of where we were looking.
@@ -1165,6 +1196,14 @@ export class Viewer {
       this.checkSnap();
     }
     for (const fn of this.frameCallbacks) fn();
+    const cam = this.camera;
+    this.orthoPointScale.value = !(cam as THREE.OrthographicCamera).isOrthographicCamera
+      ? 1
+      : cam === this.orthoUser
+        ? // Match the perspective view's size at the distance this zoom stands for, so 5 doesn't change it.
+          (0.5 * (this.renderer.domElement.clientHeight || 1)) / this.viewDistance()
+        : // Plan and wall views: points at their real size.
+          1 / this.worldPerPixel();
     // Focus mode: everything but the focus is drawn with the x-ray material, for this render only.
     const faded = this.fadedMeshes();
     const saved = faded.map((m) => [m.material, m.castShadow] as const);

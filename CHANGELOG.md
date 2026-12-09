@@ -12,6 +12,10 @@
   away, frame selected, and smooth moves between views. The view's name shows in its corner.
 - **Focus mode** (`/`): keeps the selection solid and x-rays everything else, the scan included.
 - A *Statistics* overlay, a keyboard-shortcuts dialog (`?`) and an About box.
+- Fixed: scan points vanished in orthographic views (the 3D view's axis views and the plan
+  view's *Trace over: points*).
+- Stopping play with `Esc` goes back to the view you had before, orthographic included; `Enter`
+  still carries on from where you stopped.
 
 ## 0.1.0 (alpha), 2026-12-08
 
