@@ -24,6 +24,11 @@
   name, colour and material; walls are named for the side of the room they face
   (`Room 1 · Wall 3 · north · 4.20 m`) until you name them. Adding or removing a corner keeps
   them on the right walls (fixes per-wall materials moving to the next wall).
+- **Dollhouse walls** (`C`): *Cutaway* drops the walls between you and each room to a stub as
+  you orbit, and hides the ceilings; *Walls down* drops them all. The stub's height is
+  adjustable and its top is filled dark. Photos, scan textures, materials, glass, features and
+  the scan's points on a cut wall go with it, and clicks go through what's cut away.
+- Walls above the section cut no longer cast shadows.
 - **Paint tool** (`B`): point at a wall, floor or ceiling to see the paint on it, click to paint;
   `Shift` for every wall, `Alt` to pick up a surface's paint. Swatches: the project's colours,
   more colours, any colour, the sky, the tiling materials, and the room's own.

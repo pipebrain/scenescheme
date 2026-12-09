@@ -2,6 +2,7 @@
   import { onMount, untrack } from 'svelte';
   import * as THREE from 'three/webgpu';
   import { Viewer, type AxisView, type ModelStyle, type PlanUnderlay, type Projection, type ScanLook, type ViewMode, type WallBackground } from './engine/viewer';
+  import type { WallsMode } from './engine/cutaway';
   import MenuBar, { type Menu } from './lib/MenuBar.svelte';
   import Outliner from './lib/Outliner.svelte';
   import ViewGizmo from './lib/ViewGizmo.svelte';
@@ -114,6 +115,14 @@
   let recSeconds = $state(0);
   let cutOn = $state(true);
   let cutHeight = $state(2.3);
+  /** Dollhouse walls in the 3D view: all up, the ones facing you cut away, or all down to a stub. */
+  let wallsMode = $state<WallsMode>((['up', 'cutaway', 'down'] as const).find((m) => m === localStorage.getItem('scan2scene.walls')) ?? 'up');
+  let stubHeight = $state(Math.min(1.5, Math.max(0.05, Number(localStorage.getItem('scan2scene.stub')) || 0.3)));
+  const WALLS: Record<WallsMode, { label: string; icon: IconName; next: WallsMode }> = {
+    up: { label: 'Walls up', icon: 'wallsUp', next: 'cutaway' },
+    cutaway: { label: 'Cutaway walls', icon: 'wallsCutaway', next: 'down' },
+    down: { label: 'Walls down', icon: 'wallsDown', next: 'up' },
+  };
   let view = $state<ViewMode>('orbit');
   let tool = $state<Tool>('select');
   /** The paint tool's paint, and whether its next click picks one up instead. */
@@ -184,6 +193,7 @@
         ol.onError = (msg) => (error = msg);
         objects = ol;
         const ed = new Editor(v, stage, ol);
+        v.cutaway.onChange = () => ed.refresh();
         ed.onToolChange = (t) => {
           // The scan's points lie on the walls and hide their paint: off while painting, back after.
           if (t === 'paint' && tool !== 'paint' && scanLook !== 'hidden') {
@@ -856,6 +866,18 @@
     viewer?.setSectionCut(cutOn ? cutHeight : null);
   });
   $effect(() => {
+    if (!viewer) return;
+    viewer.cutaway.mode = wallsMode;
+    viewer.cutaway.stub.value = stubHeight;
+    localStorage.setItem('scan2scene.walls', wallsMode);
+    localStorage.setItem('scan2scene.stub', String(stubHeight));
+  });
+  $effect(() => {
+    // Features standing out from a wall go with it when it's cut away.
+    const list = store.project.features.flatMap((f) => ('roomId' in f.host ? [{ roomId: f.host.roomId, wall: f.host.wall, u0: f.host.rect.u, u1: f.host.rect.u + f.host.rect.w, depth: f.depth }] : []));
+    viewer?.cutaway.setFeatures(list);
+  });
+  $effect(() => {
     viewer?.setScanLook(scanLook);
   });
   $effect(() => {
@@ -1034,12 +1056,19 @@
     if (k === 'p') viewer.setView(view === 'plan' ? 'orbit' : 'plan');
     else if (view === 'wall' && (k === '[' || k === ']')) editor?.stepWall(k === ']' ? 1 : -1);
     else if (k === 'm') libraryOpen = !libraryOpen;
+    else if (k === 'c' && !e.shiftKey) setWalls(WALLS[wallsMode].next);
     else if (k === 'f' || k === 'home') viewer.frameAll();
     else if (k === '.' || e.code === 'NumpadDecimal') frameSelected();
     else if (k === '/' || e.code === 'NumpadDivide') toggleFocus();
     else if (e.code === 'Digit5' || e.code === 'Numpad5') toggleProjection();
     else if (k === '?') openHelp('keys');
     else if (k === 'enter' && tool === 'select' && document.activeElement === document.body) startPlay();
+  }
+
+  /** Walls up / cutaway / down; asking for it outside the 3D view goes there, since that's where it shows. */
+  function setWalls(mode: WallsMode) {
+    wallsMode = mode;
+    if (mode !== 'up' && viewer && view !== 'orbit' && view !== 'play') viewer.setView('orbit');
   }
 
   /** The tool palette: which gizmo a selection shows (Blender's Select / Move / Rotate / Scale / Transform)… */
@@ -1070,6 +1099,8 @@
   }
 
   const hasSel = $derived(!!store.selection);
+  const focusChip = $derived(focusOn && view !== 'play');
+  const wallsChip = $derived(wallsMode !== 'up' && view === 'orbit' && store.project.rooms.length > 0);
   const menus = $derived.by((): Menu[] => {
     const rooms = store.project.rooms.length > 0;
     const sc = scans.list.length > 0;
@@ -1129,6 +1160,10 @@
           { label: 'Hide the model', checked: modelStyle === 'hidden', run: () => (modelStyle = 'hidden') },
           { label: 'Shadows', checked: shadowsOn, run: () => (shadowsOn = !shadowsOn) },
           { label: 'Cut away the ceiling', checked: cutOn, run: () => (cutOn = !cutOn) },
+          { divider: true },
+          { label: 'Walls up', key: wallsMode === 'down' ? 'C' : undefined, checked: wallsMode === 'up', run: () => setWalls('up') },
+          { label: 'Cutaway walls', key: wallsMode === 'up' ? 'C' : undefined, checked: wallsMode === 'cutaway', run: () => setWalls('cutaway') },
+          { label: 'Walls down', key: wallsMode === 'cutaway' ? 'C' : undefined, checked: wallsMode === 'down', run: () => setWalls('down') },
           { divider: true },
           { label: 'Statistics', checked: statsOn, run: () => (statsOn = !statsOn) },
           ...(canRecord ? [{ label: recording ? 'Stop recording and save' : 'Record a video…', run: toggleRecording }] : []),
@@ -1325,6 +1360,7 @@
           <button class:active={projection === 'orthographic' && view === 'orbit'} aria-pressed={projection === 'orthographic' && view === 'orbit'} onclick={toggleProjection} title="Perspective / orthographic (5)" aria-label="Orthographic">
             <Icon name={projection === 'orthographic' && view === 'orbit' ? 'cubeFlat' : 'cube'} />
           </button>
+          <button class:active={wallsMode !== 'up'} aria-pressed={wallsMode !== 'up'} onclick={() => setWalls(WALLS[wallsMode].next)} title="{WALLS[wallsMode].label} · click for {WALLS[WALLS[wallsMode].next].label.toLowerCase()} (C)" aria-label="Walls: {WALLS[wallsMode].label}"><Icon name={WALLS[wallsMode].icon} /></button>
           <button onclick={() => viewer?.frameAll()} title="Frame all (F / Home)" aria-label="Frame all"><Icon name="frameAll" /></button>
           <button onclick={frameSelected} title="Frame selected (.)" aria-label="Frame selected"><Icon name="frameSel" /></button>
           <button class:active={focusOn} aria-pressed={focusOn} onclick={toggleFocus} disabled={!hasSel && !focusOn} title="Focus: keep the selection, x-ray the rest (/)" aria-label="Focus on the selection"><Icon name="focus" /></button>
@@ -1333,10 +1369,23 @@
       </div>
     {/if}
 
-    {#if focusOn && view !== 'play'}
+    {#if focusChip}
       <div class="focuschip" role="status">
         <span>Focus · the rest is x-rayed</span>
         <button onclick={toggleFocus} title="Leave focus (/)">Leave</button>
+      </div>
+    {/if}
+
+    {#if wallsChip}
+      <div class="wallschip" role="group" aria-label="Walls">
+        {#each ['up', 'cutaway', 'down'] as const as m (m)}
+          <button class:on={wallsMode === m} aria-pressed={wallsMode === m} onclick={() => setWalls(m)} title={WALLS[m].label}><Icon name={WALLS[m].icon} size={16} />{m === 'up' ? 'Up' : m === 'cutaway' ? 'Cutaway' : 'Down'}</button>
+        {/each}
+        <label title="How much of a cut wall is left standing">
+          <span>Stub</span>
+          <input type="range" min="0.05" max="1.5" step="0.05" bind:value={stubHeight} aria-label="Stub height" />
+          <output>{Math.round(stubHeight * 100)} cm</output>
+        </label>
       </div>
     {/if}
 
@@ -1560,6 +1609,7 @@
           <dt><kbd>F</kbd> <kbd>Home</kbd></dt><dd>Frame all</dd>
           <dt><kbd>.</kbd></dt><dd>Frame selected</dd>
           <dt><kbd>/</kbd></dt><dd>Focus: x-ray all but the selection</dd>
+          <dt><kbd>C</kbd></dt><dd>Walls up, cutaway, down</dd>
           <dt><kbd>P</kbd></dt><dd>Plan view</dd>
           <dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>Previous / next wall (wall view)</dd>
         </dl>

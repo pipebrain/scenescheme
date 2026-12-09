@@ -363,7 +363,7 @@ export class ScanSkinLayer {
         polygonOffsetFactor: -0.5,
         polygonOffsetUnits: -2,
       });
-      mat.opacityNode = step(positionWorld.y, this.viewer.cutUniform);
+      mat.opacityNode = this.viewer.keep();
       mat.alphaTest = 0.5;
       const mesh = new THREE.Mesh(p.geometry, mat);
       mesh.name = `scan texture ${p.kind}${p.wall !== undefined ? ` ${p.wall + 1}` : ''}`;

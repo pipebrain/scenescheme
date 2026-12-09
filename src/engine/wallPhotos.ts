@@ -246,7 +246,7 @@ export class WallPhotoLayer {
         return;
       }
       const color = photoColor(t, H, level);
-      const alpha = opacity.mul(step(positionWorld.y, this.viewer.cutUniform));
+      const alpha = opacity.mul(this.viewer.keep());
       for (const m of [mat, lit]) {
         m.colorNode = color;
         m.opacityNode = alpha;

@@ -206,7 +206,7 @@ export class TileLayer {
         polygonOffsetFactor: -0.5,
         polygonOffsetUnits: -2,
       });
-      mat.opacityNode = step(positionWorld.y, this.viewer.cutUniform);
+      mat.opacityNode = this.viewer.keep();
       mat.alphaTest = 0.5;
       mat.visible = false; // until its tile is baked
       e = { key: null, mat, tex: null };

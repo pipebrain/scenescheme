@@ -43,6 +43,15 @@ Laid out like Blender, in five steps from scan to export:
 - **Focus** (`/`, or the button under the gizmo): the selection stays solid and everything else
   goes to a faint x-ray, the scan too, except the part around the selection. Selecting something
   else moves the focus; `/` again, *Leave* or deselecting ends it
+- **Dollhouse walls** (`C`, the bars button under the gizmo, or *View*): *Walls up*; *Cutaway*,
+  where the walls between you and each room drop to a low stub as you orbit and the ceilings go,
+  as in The Sims; or *Walls down*, every wall at the stub. A bar along the bottom of the view
+  switches between them and sets the *Stub* height (5 cm to 1.5 m). Everything on a cut wall
+  goes with it: photos, scan textures, materials, sky surfaces, windows, features standing out
+  from it, and the scan's points near it, while furniture in the room stays. Stubs get a dark
+  top, as cut walls do in an architectural section, open at doorways. What's cut away can't be
+  clicked, so a click goes through to the floor or the wall behind. 3D view only: the plan, the
+  wall view and play keep every wall, and the export is unchanged
 - `?` lists the keys
 
 ## Status
@@ -338,7 +347,7 @@ Not yet: picking things up and carrying them, stairs between floors, see-through
 `Esc` cancel (a selected wall: back to its room) · wall view: `[` / `]` previous / next wall, `Esc` back to 3D · `?` all the keys
 
 Camera: `1` / `3` / `7` front, right, top (`Ctrl`: the other side) · `5` perspective/orthographic ·
-`F` / `Home` frame all · `.` frame selected · `/` focus
+`F` / `Home` frame all · `.` frame selected · `/` focus · `C` walls up / cutaway / down
 
 With something selected: `G` move · `R` rotate · `S` scale, then `X` / `Y` / `Z` and a number ·
 `⌘D` duplicate a model or feature. While placing: `Q` / `E` rotate.

@@ -89,7 +89,7 @@ export function centroid(room: Room) {
 }
 
 /** The handles, frame lines and dimension labels for the selection. */
-export function buildHandles(project: Project, sel: Selection | null, cut: number): { handles: Handle3[]; lines: Line3[]; labels: Label3[] } {
+export function buildHandles(project: Project, sel: Selection | null, cut: number, wallTop?: (room: Room, wall: number) => number): { handles: Handle3[]; lines: Line3[]; labels: Label3[] } {
   const handles: Handle3[] = [];
   const lines: Line3[] = [];
   const labels: Label3[] = [];
@@ -159,7 +159,7 @@ export function buildHandles(project: Project, sel: Selection | null, cut: numbe
   room.outline.forEach((v, i) => {
     handles.push({ kind: 'corner', roomId: room.id, index: i, pos: new THREE.Vector3(v.x, 0.01, v.z) });
     const e = edge(room.outline, i);
-    handles.push({ kind: 'wall', roomId: room.id, index: i, pos: wallPoint(room, i, e.length / 2, wallY), normal: new THREE.Vector3(e.normal.x, 0, e.normal.z) });
+    handles.push({ kind: 'wall', roomId: room.id, index: i, pos: wallPoint(room, i, e.length / 2, wallTop ? wallTop(room, i) / 2 : wallY), normal: new THREE.Vector3(e.normal.x, 0, e.normal.z) });
     labels.push({ pos: wallPoint(room, i, e.length / 2, 0.02, 0.25), text: fmtLen(e.length) });
   });
   lines.push({ pts: [...room.outline, room.outline[0]].map((v) => new THREE.Vector3(v.x, 0.01, v.z)), color: HANDLE_COLORS.wall });
@@ -171,8 +171,11 @@ export function buildHandles(project: Project, sel: Selection | null, cut: numbe
   return { handles, lines, labels };
 }
 
-/** The room (and wall, and opening) a ray points at, nearest first. Walls above `cut` don't count. */
-export function pick3d(rooms: Room[], ray: THREE.Ray, cut: number): { room: Room; opening?: Opening; wall?: number } | null {
+/** Is a point not drawn (cut away)? Picking skips what isn't there. */
+export type Hidden = (p: THREE.Vector3) => boolean;
+
+/** The room (and wall, and opening) a ray points at, nearest first. Walls above `cut` (or `hidden`) don't count. */
+export function pick3d(rooms: Room[], ray: THREE.Ray, cut: number, hidden?: Hidden): { room: Room; opening?: Opening; wall?: number } | null {
   let best: { room: Room; t: number; wall?: number; u?: number; y?: number } | null = null;
   for (const room of rooms) {
     const top = Math.min(room.height, cut);
@@ -181,6 +184,7 @@ export function pick3d(rooms: Room[], ray: THREE.Ray, cut: number): { room: Room
       if (!hit || hit.t <= 0) continue;
       const len = edge(room.outline, i).length;
       if (hit.u < 0 || hit.u > len || hit.y < 0 || hit.y > top) continue;
+      if (hidden?.(wallPoint(room, i, hit.u, hit.y, 0.01))) continue;
       if (!best || hit.t < best.t) best = { room, t: hit.t, wall: i, u: hit.u, y: hit.y };
     }
     const f = ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3());
@@ -205,7 +209,7 @@ export function pick3d(rooms: Room[], ray: THREE.Ray, cut: number): { room: Room
  * face counts as its wall), the floor, or the ceiling (if it's showing).
  * Doors and windows are holes: the ray goes on through them.
  */
-export function pickSurface(rooms: Room[], ray: THREE.Ray, cut: number, ceilings = true): { room: Room; surface: number | 'floor' | 'ceiling'; t: number; u?: number; y?: number } | null {
+export function pickSurface(rooms: Room[], ray: THREE.Ray, cut: number, ceilings = true, hidden?: Hidden): { room: Room; surface: number | 'floor' | 'ceiling'; t: number; u?: number; y?: number } | null {
   let best: { room: Room; surface: number | 'floor' | 'ceiling'; t: number; u?: number; y?: number } | null = null;
   const take = (room: Room, surface: number | 'floor' | 'ceiling', t: number, u?: number, y?: number) => {
     if (t > 0 && (!best || t < best.t)) best = { room, surface, t, u, y };
@@ -218,6 +222,7 @@ export function pickSurface(rooms: Room[], ray: THREE.Ray, cut: number, ceilings
       if (!hit) continue;
       const len = edge(room.outline, i).length;
       if (hit.u < 0 || hit.u > len || hit.y < 0 || hit.y > top) continue;
+      if (hidden?.(wallPoint(room, i, hit.u, hit.y, 0.01))) continue;
       const inHole = room.openings.some((raw) => {
         if (raw.wall !== i) return false;
         const o = clampOpening(room, raw);
@@ -228,7 +233,7 @@ export function pickSurface(rooms: Room[], ray: THREE.Ray, cut: number, ceilings
     for (const [y, surface] of [[0, 'floor'], [room.height, 'ceiling']] as const) {
       if (surface === 'ceiling' && (!ceilings || room.height > cut)) continue;
       const f = ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -y), new THREE.Vector3());
-      if (f && pointInPolygon({ x: f.x, z: f.z }, room.outline)) take(room, surface, f.distanceTo(ray.origin));
+      if (f && pointInPolygon({ x: f.x, z: f.z }, room.outline) && !(surface === 'ceiling' && hidden?.(f))) take(room, surface, f.distanceTo(ray.origin));
     }
   }
   return best;

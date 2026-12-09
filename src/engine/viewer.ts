@@ -6,6 +6,7 @@ import { buildRoom, createRoomMaterials, PART, roomColors, sharedWalls, type Roo
 import type { Alignment, Room, Vec2 } from '../model/types';
 import type { WallMapResult } from './scan';
 import type { SkyHooks } from './sky';
+import { Cutaway } from './cutaway';
 
 /** 'play': the camera belongs to the play session (see play/session.ts). 'wall': face-on to one wall. */
 export type ViewMode = 'orbit' | 'plan' | 'wall' | 'play';
@@ -118,6 +119,8 @@ export class Viewer {
   private orthoPointScale = uniform(1);
   /** World-space height above which points and walls are discarded (section cut). */
   private cutY = uniform(1e9);
+  /** Dollhouse walls: walls facing the camera drop to a stub (see cutaway.ts). */
+  readonly cutaway = new Cutaway();
   private grid: THREE.GridHelper;
 
   private modelRoot = new THREE.Group();
@@ -168,7 +171,7 @@ export class Viewer {
 
     this.grid = new THREE.GridHelper(40, 80, 0x3b4252, 0x262a33);
     this.grid.position.y = -0.002;
-    this.scene.add(this.grid, this.cloudRoot, this.modelRoot, this.skins, this.decals, this.features, this.overlay, this.overlay3d);
+    this.scene.add(this.grid, this.cloudRoot, this.modelRoot, this.cutaway.cap, this.skins, this.decals, this.features, this.overlay, this.overlay3d);
     this.overlay.renderOrder = ORDER.overlay;
 
     // Sky/ground fill, plus a key light from high up (like daylight through a
@@ -197,7 +200,7 @@ export class Viewer {
     this.orthoUser.position.set(4, 3, 5);
 
     this.ghostMat = new THREE.MeshBasicNodeMaterial({ color: 0xb4bfd6, transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
-    this.ghostMat.opacityNode = step(positionWorld.y, this.cutY).mul(0.07);
+    this.ghostMat.opacityNode = this.keep().mul(0.07);
 
     // Plan: top-down orthographic, north (-Z) up. The left button belongs to the editor.
     this.ortho.up.set(0, 0, -1);
@@ -289,8 +292,7 @@ export class Viewer {
     // In focus mode the points outside the focus shrink, so they no longer hide it.
     material.sizeNode = this.pointSize.mul(this.orthoPointScale).mul(mix(float(0.3), float(1), this.focusKeep(modelWorldMatrix.mul(vec4(pos, 1)).xyz as unknown as THREE.Node<'vec3'>)));
     // Round splats, plus the section cut: alpha drops to 0 above cutY and alphaTest discards.
-    const worldY = modelWorldMatrix.mul(vec4(pos, 1)).y;
-    material.opacityNode = (shapeCircle() as unknown as THREE.Node<'float'>).mul(step(worldY, this.cutY));
+    material.opacityNode = (shapeCircle() as unknown as THREE.Node<'float'>).mul(this.keep(modelWorldMatrix.mul(vec4(pos, 1)).xyz as unknown as THREE.Node<'vec3'>));
     material.alphaTest = 0.5;
     let base: THREE.Node<'vec3'>;
     if (colors && colors.length === positions.length) {
@@ -342,7 +344,7 @@ export class Viewer {
         toneMapped: false,
       });
       // The section cut, as for the points (the wall view turns the cut off).
-      (m.material as THREE.MeshBasicNodeMaterial).opacityNode = step(positionWorld.y, this.cutY);
+      (m.material as THREE.MeshBasicNodeMaterial).opacityNode = this.keep();
       (m.material as THREE.MeshBasicNodeMaterial).alphaTest = 0.5;
       (m.material as THREE.MeshBasicNodeMaterial).colorNode = this.focusTint(materialColor.rgb as unknown as THREE.Node<'vec3'>, positionWorld as unknown as THREE.Node<'vec3'>) as unknown as THREE.Node<'vec3'>;
       old?.dispose?.();
@@ -420,6 +422,7 @@ export class Viewer {
       this.cloudRoot.visible = true;
       this.scene.background = null;
       this.cutY.value = 1e9;
+      this.cutaway.on.value = 0;
       this.renderer.setClearColor(0x000000, 0);
       this.renderer.setRenderTarget(rt);
       this.renderer.clear();
@@ -518,9 +521,23 @@ export class Viewer {
     return this.orbit.target.clone();
   }
 
-  /** The section cut uniform (for other layers' materials, e.g. wall photos). */
-  get cutUniform() {
-    return this.cutY;
+  /**
+   * 1 where a fragment at `world` (default: the fragment's own position)
+   * shows, 0 where the section cut or the cutaway takes it away: every layer
+   * on the model (wall photos, scan textures, materials, features) multiplies
+   * its opacity by this, so they all cut as the walls do.
+   */
+  keep(world: THREE.Node<'vec3'> = positionWorld as unknown as THREE.Node<'vec3'>): THREE.Node<'float'> {
+    return this.cutaway.keep(world, this.cutY as unknown as THREE.Node<'float'>);
+  }
+
+  /** Is the point not drawn (above the section cut, or cut away)? What isn't drawn can't be clicked. */
+  readonly hidden = (p: THREE.Vector3): boolean => p.y > (this.cutY.value as number) || this.cutaway.hides(p.x, p.y, p.z);
+
+  /** How high a room's wall stands in this view (the cutaway stub, the section cut, or its height). */
+  wallTop(room: Room, wall: number): number {
+    const top = Math.min(room.height, this.cutY.value as number);
+    return this.cutaway.isCut(room.id, wall) ? Math.min(top, this.cutaway.stub.value as number) : top;
   }
 
   /** Height of the section cut (a huge number when it is off). */
@@ -535,6 +552,7 @@ export class Viewer {
       this.modelRoot.remove(child);
       child.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
     }
+    this.cutaway.setRooms(rooms);
     const shares = sharedWalls(rooms);
     const used = new Set<string>();
     const byId = new Map(rooms.map((r) => [r.id, r]));
@@ -617,8 +635,11 @@ export class Viewer {
       [m.ceiling, true],
       [m.floor, false], // the floor is at y = 0: never cut
     ]);
+    // Ceilings go altogether in the cutaway, as in a dollhouse.
+    const ceiling = m.ceiling as THREE.MeshStandardNodeMaterial;
+    ceiling.opacityNode = this.keep().mul(float(1).sub(this.cutaway.on)).mul(ceiling.opacity);
     const glass = m.glass as THREE.MeshStandardNodeMaterial;
-    glass.opacityNode = step(positionWorld.y, this.cutY).mul(glass.opacity);
+    glass.opacityNode = this.keep().mul(glass.opacity);
     glass.alphaTest = 0.5 * glass.opacity;
   }
 
@@ -633,7 +654,9 @@ export class Viewer {
       nm.alphaTest = ghost ? 0.1 : 0.5;
       if (cut) {
         // Same section cut as the scan: discard fragments above cutY.
-        nm.opacityNode = step(positionWorld.y, this.cutY).mul(nm.opacity);
+        nm.opacityNode = this.keep().mul(nm.opacity);
+        // What's cut doesn't cast a shadow either (the shadow pass ignores opacity).
+        nm.maskShadowNode = this.keep().greaterThan(0.5);
         nm.side = THREE.DoubleSide; // cut walls show their inner faces
       }
       nm.needsUpdate = true;
@@ -1320,6 +1343,7 @@ export class Viewer {
     }
     for (const fn of this.frameCallbacks) fn();
     const cam = this.camera;
+    this.cutaway.update(cam, this.view === 'orbit', this.modelRoot.visible && (this.cutY.value as number) > (this.cutaway.stub.value as number));
     this.orthoPointScale.value = !(cam as THREE.OrthographicCamera).isOrthographicCamera
       ? 1
       : cam === this.orthoUser

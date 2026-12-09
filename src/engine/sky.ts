@@ -296,7 +296,7 @@ export class SkyLayer {
 
     this.mat = new THREE.MeshBasicNodeMaterial({ polygonOffset: true, polygonOffsetFactor: -0.5, polygonOffsetUnits: -2, toneMapped: false });
     this.mat.colorNode = color;
-    this.mat.opacityNode = step(positionWorld.y, viewer.cutUniform);
+    this.mat.opacityNode = viewer.keep();
     this.mat.alphaTest = 0.5;
     this.mat.name = 'sky';
 

@@ -488,6 +488,42 @@ button.text.on { color: var(--accent); }
   backdrop-filter: blur(8px);
 }
 
+.wallschip {
+  position: absolute;
+  left: 64px;
+  right: 64px;
+  bottom: 48px;
+  width: fit-content;
+  max-width: calc(100% - 128px);
+  margin-inline: auto;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--md-sys-shape-corner-full);
+  background: var(--float-bg);
+  backdrop-filter: blur(8px);
+  box-shadow: var(--md-sys-elevation-level2);
+  font: var(--md-sys-typescale-label-large);
+  white-space: nowrap;
+}
+.wallschip button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  min-height: 28px;
+  padding: 2px 12px 2px 10px;
+  border-radius: var(--md-sys-shape-corner-full);
+  background: transparent;
+  color: var(--md-sys-color-on-surface);
+}
+.wallschip button.on { background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); }
+.wallschip label { display: flex; align-items: center; gap: 8px; padding: 0 12px 0 10px; color: var(--md-sys-color-on-surface-variant); }
+.wallschip input[type='range'] { width: 80px; }
+.stage:has(.drawer) .wallschip { right: 384px; max-width: calc(100% - 448px); }
+.wallschip output { min-width: 44px; font-variant-numeric: tabular-nums; }
 .focuschip {
   position: absolute;
   top: 10px;

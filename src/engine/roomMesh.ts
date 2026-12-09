@@ -178,7 +178,7 @@ export function buildRoom(room: Room, mats: RoomMaterials, selected: boolean, op
 // ---------------------------------------------------------------------------
 
 /** Offset of the outer wall corner at vertex i (mitre of the two adjacent walls). */
-function miter(outline: Vec2[], i: number, t: number): Vec2 {
+export function miter(outline: Vec2[], i: number, t: number): Vec2 {
   const n = outline.length;
   const n0 = edge(outline, (i - 1 + n) % n).normal;
   const n1 = edge(outline, i).normal;

@@ -478,16 +478,18 @@ export class FeatureLayer {
     };
     this.entries.set(f.id, e);
     this.viewer.features.add(mesh);
-    const cut = step(positionWorld.y, this.viewer.cutUniform);
+    const cut = this.viewer.keep();
     const pc = new THREE.Color(PLAIN_COLOR);
     // A join (like photoColor's), so both kinds of colour have one node type.
     const plain = () => vec4(vec3(pc.r, pc.g, pc.b), float(1));
     const finish = (col: ReturnType<typeof photoColor>, sideCol = col) => {
       lit.colorNode = col;
       lit.opacityNode = cut;
+      lit.maskShadowNode = cut.greaterThan(0.5);
       lit.alphaTest = 0.001;
       sideMat.colorNode = sideCol;
       sideMat.opacityNode = cut;
+      sideMat.maskShadowNode = cut.greaterThan(0.5);
       sideMat.alphaTest = 0.001;
       sideMat.needsUpdate = true;
       flat.colorNode = col;
@@ -536,12 +538,12 @@ export class FeatureLayer {
   }
 
   /** The feature under a ray (nearest), below the section cut. */
-  pick(ray: THREE.Ray, cut: number): { id: string; distance: number } | null {
+  pick(ray: THREE.Ray, cut: number, hidden?: (p: THREE.Vector3) => boolean): { id: string; distance: number } | null {
     if (!this.viewer.features.visible) return null;
     const rc = new THREE.Raycaster(ray.origin, ray.direction);
     const meshes = [...this.entries.values()].filter((e) => e.mesh.visible).map((e) => e.mesh);
     for (const hit of rc.intersectObjects(meshes, false)) {
-      if (hit.point.y > cut) continue;
+      if (hit.point.y > cut || hidden?.(hit.point)) continue;
       return { id: hit.object.userData.featureId as string, distance: hit.distance };
     }
     return null;

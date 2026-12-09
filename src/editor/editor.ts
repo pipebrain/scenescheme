@@ -776,7 +776,7 @@ export class Editor {
 
     if (this.rectDone && this.viewer.viewMode === 'orbit') {
       // Drawing a rectangle in 3D: on the wall under the pointer.
-      const hit = pick3d(store.project.rooms, this.viewer.rayAt(e.clientX, e.clientY), this.viewer.sectionCut);
+      const hit = pick3d(store.project.rooms, this.viewer.rayAt(e.clientX, e.clientY), this.viewer.sectionCut, this.viewer.hidden);
       if (hit?.wall === undefined) return;
       const at = wallHit(hit.room, hit.wall, this.viewer.rayAt(e.clientX, e.clientY));
       if (!at) return;
@@ -803,7 +803,7 @@ export class Editor {
           return;
         }
       }
-      const fh = this.viewer.viewMode === 'wall' ? null : this.features?.pick(this.viewer.rayAt(e.clientX, e.clientY), this.viewer.sectionCut);
+      const fh = this.viewer.viewMode === 'wall' ? null : this.features?.pick(this.viewer.rayAt(e.clientX, e.clientY), this.viewer.sectionCut, this.viewer.hidden);
       if (fh) {
         this.downPicked = true;
         const already = store.selection?.featureId === fh.id;
@@ -910,7 +910,7 @@ export class Editor {
 
   /** 3D view: select the room or opening under the pointer; drag an opening that is already selected. */
   private pick3dDown(e: PointerEvent) {
-    const hit = pick3d(store.project.rooms, this.viewer.rayAt(e.clientX, e.clientY), this.viewer.sectionCut);
+    const hit = pick3d(store.project.rooms, this.viewer.rayAt(e.clientX, e.clientY), this.viewer.sectionCut, this.viewer.hidden);
     if (!hit) return;
     this.downPicked = true;
     const sel = store.selection;
@@ -1341,7 +1341,7 @@ export class Editor {
   private onDouble(e: MouseEvent) {
     if (this.viewer.viewMode === 'orbit' && this.tool === 'select' && !this.op) {
       // Double-click a wall: look straight at it.
-      const hit = pick3d(store.project.rooms, this.viewer.rayAt(e.clientX, e.clientY), this.viewer.sectionCut);
+      const hit = pick3d(store.project.rooms, this.viewer.rayAt(e.clientX, e.clientY), this.viewer.sectionCut, this.viewer.hidden);
       if (hit?.wall !== undefined) {
         if (store.inGesture) store.end();
         this.drag = null;
@@ -1585,7 +1585,7 @@ export class Editor {
       return { roomId: at.room.id, surface: at.wall };
     }
     if (mode !== 'orbit') return null;
-    const hit = pickSurface(store.project.rooms, this.viewer.rayAt(e.clientX, e.clientY), this.viewer.sectionCut);
+    const hit = pickSurface(store.project.rooms, this.viewer.rayAt(e.clientX, e.clientY), this.viewer.sectionCut, !this.viewer.cutaway.ceilingsHidden, this.viewer.hidden);
     return hit ? { roomId: hit.room.id, surface: hit.surface } : null;
   }
 
@@ -1594,7 +1594,7 @@ export class Editor {
     const sel = store.selection;
     let ref: SurfaceRef | null = null;
     if (this.viewer.viewMode === 'orbit' && sel?.roomId && !this.rectDone) {
-      const hit = pick3d(store.project.rooms, this.viewer.rayAt(e.clientX, e.clientY), this.viewer.sectionCut);
+      const hit = pick3d(store.project.rooms, this.viewer.rayAt(e.clientX, e.clientY), this.viewer.sectionCut, this.viewer.hidden);
       if (hit && hit.room.id === sel.roomId && hit.wall !== undefined && !hit.opening) ref = { roomId: hit.room.id, surface: hit.wall };
     }
     this.setHover(ref);
@@ -1695,7 +1695,7 @@ export class Editor {
     const painting = this.tool === 'paint';
     for (const m of this.surfaceMarks()) {
       const { room } = m;
-      const top = Math.min(room.height, this.viewer.sectionCut);
+      const top = typeof m.surface === 'number' ? this.viewer.wallTop(room, m.surface) : Math.min(room.height, this.viewer.sectionCut);
       let ring: THREE.Vector3[];
       let tris: THREE.Vector3[];
       if (typeof m.surface === 'number') {
@@ -1813,7 +1813,7 @@ export class Editor {
     }
     if (!wall) this.drawSurfaceMarks();
     if (this.tool !== 'select') return;
-    let { handles, lines, labels } = buildHandles(store.project, store.selection, this.viewer.sectionCut);
+    let { handles, lines, labels } = buildHandles(store.project, store.selection, this.viewer.sectionCut, (r, i) => this.viewer.wallTop(r, i));
     if (wall) {
       // Only a door or window on this wall gets handles here (a room's corner and wall handles face the camera).
       const sel = store.selection;

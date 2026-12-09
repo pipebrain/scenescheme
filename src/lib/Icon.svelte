@@ -32,6 +32,9 @@
     wall: 'M4 5h16v14H4zM4 9.7h16M4 14.3h16M10 5v4.7M15 9.7v4.6M9 14.3V19',
     paint: 'M5 11l6-6 7 7-6 6zM5 11l3 3M18 12c0 0 2 2.6 2 4a2 2 0 0 1-4 0c0-1.4 2-4 2-4M11 5L8.5 2.5',
     picker: 'M14.5 4.5l5 5M17 2.5l4.5 4.5-3 3-4.5-4.5zM15.5 8.5L6 18l-2.5.5.5-2.5 9.5-9.5',
+    wallsUp: 'M3 20h18M6 20V6M12 20V6M18 20V6',
+    wallsCutaway: 'M3 20h18M6 20v-4M12 20v-9M18 20V6',
+    wallsDown: 'M3 20h18M6 20v-4M12 20v-4M18 20v-4',
   } as const;
   export type IconName = keyof typeof PATHS;
 </script>
