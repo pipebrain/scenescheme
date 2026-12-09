@@ -36,5 +36,7 @@ function devSave(): Plugin {
 export default defineConfig({
   // GitHub Pages serves the app from /scenescheme/; the deploy workflow sets BASE_PATH.
   base: process.env.BASE_PATH || '/',
+  // The version shown in Help › About.
+  define: { __APP_VERSION__: JSON.stringify(process.env.npm_package_version ?? '') },
   plugins: [svelte(), devSave()],
 })

@@ -231,6 +231,7 @@ export class WallPhotoLayer {
     const mesh = new THREE.Mesh(geo, lit);
     mesh.name = 'wall photo';
     mesh.userData.wallImageId = w.id;
+    mesh.userData.roomId = w.roomId; // focus mode keeps a room's photos with it
     mesh.receiveShadow = true; // the wall behind casts; a 1 mm sliver needn't
     mesh.visible = false; // until the image has loaded
     const entry: Entry = { mesh, mat, lit, H: H as unknown as Entry['H'], level: level as unknown as Entry['level'], opacity: opacity as unknown as Entry['opacity'], geoKey, imageId: w.imageId };

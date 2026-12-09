@@ -16,8 +16,10 @@
     onError: (message: string) => void;
     /** After two rooms were joined (the view may want to re-frame). */
     onConnected: (message: string) => void;
+    /** Show the list of rooms (the outliner has it in the new layout). */
+    showList?: boolean;
   }
-  let { canDetect, canTexture, onDetect, sampleColors, onError, onConnected }: Props = $props();
+  let { canDetect, canTexture, onDetect, sampleColors, onError, onConnected, showList = true }: Props = $props();
 
   const surfaces: { key: keyof RoomColors; label: string }[] = [
     { key: 'walls', label: 'Walls' },
@@ -109,6 +111,7 @@
   }
 </script>
 
+{#if showList}
 <section>
   <h2>Rooms</h2>
   {#if store.project.rooms.length === 0}
@@ -126,6 +129,7 @@
     </ul>
   {/if}
 </section>
+{/if}
 
 {#if room && !opening}
   <section>

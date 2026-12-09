@@ -12,9 +12,36 @@ there are read in your browser and stored only in that browser, never uploaded.
 MIT licensed. Built with three.js (WebGPU renderer, WebGL2 fallback), Svelte 5, TypeScript,
 Vite, and a Rust → WebAssembly module (`wasm/scan-core`) for point cloud processing.
 
-![SceneScheme with the synthetic sample room: a traced room over its point cloud in the 3D view](docs/screenshot.jpg)
+![SceneScheme with the synthetic sample room: the outliner on the left, a sofa selected in the 3D view with its move gizmo, and its properties on the right](docs/screenshot.jpg)
 
 **v0.1.0 alpha.** See [CHANGELOG.md](CHANGELOG.md).
+
+## The interface
+
+Laid out like Blender, in five steps from scan to export:
+
+- **Top bar:** the project name (click to rename), the menus (*File*, *Edit*, *View*, *Add*, *Scan*,
+  *Help*), the steps *Scan › Room › Details › Furnish › Export*, undo and redo, the *3D* / *Plan* /
+  *Wall* switch, *Play* and *Export*. A step opens its page in the properties panel; selecting
+  something moves to the step it belongs to
+- **Outliner** (left): scans, rooms with their doors and windows, models, features and materials.
+  Click one to select it; `+` on a group adds one. *Stored here* sits at the bottom
+- **Properties** (right): the settings of what's selected, or the current step's page when nothing
+  is. Expert settings (the scan's up axis, voxel size and cut height, a model's play physics, …)
+  fold away under *Advanced* sections, which remember whether you opened them
+- **On the view:** its name in the corner (*User perspective*, *Top orthographic*, …); a tool
+  palette (select, move, rotate, scale, transform, then room, door, window, model); an axis gizmo
+  and view buttons on the right; *Statistics* (from the status bar or *View*): points, timings,
+  frame rate, the model's size
+- **Camera (Blender's numpad):** click an axis on the gizmo, or `1` / `3` / `7` for front, right and
+  top (`Ctrl` for back, left, bottom; the same key again flips to the other side). Axis views are
+  orthographic; orbit away and the view goes back to perspective. `5` switches perspective and
+  orthographic, `F` / `Home` frames everything, `.` frames the selection. The camera glides
+  between views; a drag stops it
+- **Focus** (`/`, or the button under the gizmo): the selection stays solid and everything else
+  goes to a faint x-ray, the scan too, except the part around the selection. Selecting something
+  else moves the focus; `/` again, *Leave* or deselecting ends it
+- `?` lists the keys
 
 ## Status
 
@@ -37,12 +64,12 @@ squared to its walls with the floor at y = 0; dollhouse section cut; orbit view.
 - Undo/redo (`⌘Z` / `⇧⌘Z`), autosave of the project and the scan in the browser, save/open
   project files (`.scan2scene.json`, or a `.scan2scene` zip once a project has photos)
 - Project files don't hold the scan itself (it can be large). Opened in a browser that doesn't have
-  it, the scan shows as *not loaded · Locate file…* in the Scans panel, with a notice over the
+  it, the scan shows as *not loaded · Locate file…* in the outliner, with a notice over the
   view: click either and pick the scan file, whatever it's called now, and it goes back in its
   place, the rooms lined up as before. *Add a scan…* also re-attaches a file with the same
   contents or the same name. The project keeps each scan's size and a hash, so picking a
   different file asks first
-- *Stored here* (Project panel): what this browser keeps for the project, by kind (scans, wall
+- *Stored here* (bottom of the outliner): what this browser keeps for the project, by kind (scans, wall
   photos, material photos, feature pictures, relief maps, your models), and what nothing uses any
   more (images and scans left by removed photos, features or materials, or by a project opened
   over this one): *Free* deletes those, never anything the project or its undo history uses. If
@@ -77,7 +104,7 @@ squared to its walls with the floor at y = 0; dollhouse section cut; orbit view.
 
 - Several scans per project (scan each room on its own): every scan is squared to its walls and
   set down beside the model, and keeps its own placement; the Scans list switches the one the room
-  analysis and Auto room work on
+  analysis and Auto room work on (click one in the outliner)
 - Portals: select a door and choose *Connect to* a door in another room. That room, its scan,
   everything already joined to it and the models standing in it turn and slide so the two doors
   meet, one wall thickness apart
@@ -102,7 +129,7 @@ squared to its walls with the floor at y = 0; dollhouse section cut; orbit view.
 - Models are dynamic convex hulls: walk into them or click to push them; light things fly, heavy
   ones barely budge. The crosshair names what you're aiming at and its mass
 - Mass is estimated from the kind of model and its size (sofa ≈ 39 kg, coffee table ≈ 25 kg,
-  vase ≈ 2 kg); override it in the Model panel, or tick *Fixed in place* so it can't move. Both are
+  vase ≈ 2 kg); override it under *Play physics* in the model's properties, or tick *Fixed in place* so it can't move. Both are
   saved with the project and exported in each model's `extras` (`mass`, `fixed`)
 - `Esc` stops and puts every model back; `Enter` stops and keeps where they ended up (one undo puts
   them back)
@@ -119,9 +146,9 @@ squared to its walls with the floor at y = 0; dollhouse section cut; orbit view.
   `extras` as `colors`), so they open in Blender as they look in the app
 - Shadows from a high key light (walls and models cast them, ceilings don't, so light reaches the
   rooms in the 3D view and in play), soft environment lighting for reflections on wood, metal and
-  gloss, and tone mapping so bright walls don't clip to white. *Shadows* in the toolbar turns them
-  off on slow machines
-- Video recording: *● Rec* in the toolbar, or *● Record* / `V` in play mode, records the 3D view
+  gloss, and tone mapping so bright walls don't clip to white. *View › Shadows* turns them off on
+  slow machines
+- Video recording: *View › Record a video…*, or *● Record* / `V` in play mode, records the 3D view
   (not the panels) and saves an MP4 when you stop (WebM in browsers that can't record MP4)
 - Mesh scans: `.glb` / `.gltf` exports (textured meshes, as most LiDAR apps produce) load as scans
   too. The mesh is turned into an even point cloud coloured from its textures, so analysis, *Auto
@@ -132,7 +159,7 @@ Not yet: picking things up and carrying them, stairs between floors, see-through
 
 **3D handles (Blender-style):**
 
-- A tool strip on the left of the view picks the gizmo a selected model shows: *Select* (none),
+- The tool palette on the left of the view picks the gizmo a selected model shows: *Select* (none),
   *Move* (red / green / blue arrows, plane squares, a white circle to move in the view plane),
   *Rotate* (axis rings, a white ring about the view, and a trackball inside), *Scale* (box-tipped
   axes, planes, the outer ring for uniform) or *Transform* (all three)
@@ -141,8 +168,8 @@ Not yet: picking things up and carrying them, stairs between floors, see-through
   with it: the plane without that axis), type a number for an exact value (`G Y 0.5`, `R Z 90`,
   `S 1.5`), `Enter` or click to finish, `Esc` or right-click to cancel. `Shift` gives fine control,
   `Ctrl` turns snapping off (or on) for the move. The numbers show in the status line as you go
-- Header: *Global* / *Local* axes, *Snap* and its steps (1 cm · 5° · 1%, 5 cm · 15° · 5%, 10 cm ·
-  45° · 10%)
+- *Edit* menu: global or the model's own axes, *Snap while moving* and its steps (1 cm · 5° · 1%,
+  5 cm · 15° · 5%, 10 cm · 45° · 10%)
 - Axes and numbers are Blender's (Z up): the gizmo's colours, the `X` / `Y` / `Z` keys and the
   Model panel's Location / Rotation / Scale / Dimensions read the same as in Blender after export
 - In the 3D view, click a wall to select its room: drag the white corners along the floor, the blue
@@ -158,7 +185,7 @@ Not yet: picking things up and carrying them, stairs between floors, see-through
 
 **Wall view and photos on walls:**
 
-- *Wall* in the toolbar, or double-click a wall in the 3D view, looks straight at a wall
+- *Wall* in the top bar, or double-click a wall in the 3D view, looks straight at a wall
   (orthographic). Only the scan near the wall shows (*Depth*: 5–150 cm in front of it), so
   furniture further into the room doesn't hide it. A mesh scan shows its own textured triangles
   here, much sharper than points; a PLY shows its points. `[` / `]` or ‹ › step round the walls,
@@ -188,12 +215,12 @@ Not yet: picking things up and carrying them, stairs between floors, see-through
 
 **The scan in 3D and on the model:**
 
-- *Show scan* (Scans panel, or the *Scan:* menu in the 3D view's toolbar and the play bar):
+- *Show as* (the scan's properties, the *View* menu, or the play bar):
   *Points*, *Textured mesh* or *Hidden*. One setting for 3D and play: play starts with what 3D
   shows, and a change in play stays when you stop. A
   mesh scan (.glb) can show its own textured triangles, unlit, with the section cut. With *Model:
   hidden* and *Textured mesh*, play lets you walk through the scan itself (the walls stay solid)
-- *Scan texture on surfaces* (Room panel) copies the scan's colours onto the room's walls, floor
+- *Scan texture on surfaces* (the room's properties) copies the scan's colours onto the room's walls, floor
   and ceiling. Each surface is drawn face-on from the mesh scan, keeping only what is within 6 cm
   in front of it and 8 cm behind, so pictures, skirting, sockets and rugs stay while most furniture
   doesn't; what furniture hid is filled in from around it. About 0.25 s a room, redone shortly
@@ -209,7 +236,7 @@ Not yet: picking things up and carrying them, stairs between floors, see-through
 
 **Tiling materials:**
 
-- *Materials* in the sidebar: *From photo…* (a photo of a floor, tiles, a brick wall; at an angle is
+- *Materials* (the *Details* step, or `+` on Materials in the outliner): *From photo…* (a photo of a floor, tiles, a brick wall; at an angle is
   fine) or *From scan…* (a face-on capture of a floor, wall or ceiling from the mesh scan). Drag the
   four pins onto the corners of **one tile**: a clean patch, a whole number of planks or tiles
   across and along, corner to corner. Same pin editor and loupe as wall photos
@@ -229,7 +256,7 @@ Not yet: picking things up and carrying them, stairs between floors, see-through
 
 **Feature planes** (a fireplace, a framed picture, a mirror, a tabletop, a TV):
 
-- *Features* in the sidebar, *On a wall…* (or `Shift+A`, *Feature on a wall*): drag a rectangle
+- *Features* (the *Details* step, or `+` on Features in the outliner), *On a wall…* (or `Shift+A`, *Feature on a wall*): drag a rectangle
   on a wall, in the wall view or straight onto any wall in 3D. How far it stands out is measured
   in the scan (the distance most scan points over it are at; under 2.5 cm counts as flat), and
   its picture is captured face-on from the mesh scan, so a fireplace or a picture takes one drag
@@ -260,8 +287,11 @@ Not yet: picking things up and carrying them, stairs between floors, see-through
 ### Keys
 
 `V` select · `Shift+A` add (Room, Door, Window, Model, Feature on a wall, Free plane) · `D` door · `W` window · `M` models ·
-`P` plan/3D · `F` frame · `Delete` remove · `Enter` finish room · `Backspace` remove last corner ·
-`Esc` cancel · wall view: `[` / `]` previous / next wall, `Esc` back to 3D
+`P` plan/3D · `Delete` remove · `Enter` finish room · `Backspace` remove last corner ·
+`Esc` cancel · wall view: `[` / `]` previous / next wall, `Esc` back to 3D · `?` all the keys
+
+Camera: `1` / `3` / `7` front, right, top (`Ctrl`: the other side) · `5` perspective/orthographic ·
+`F` / `Home` frame all · `.` frame selected · `/` focus
 
 With something selected: `G` move · `R` rotate · `S` scale, then `X` / `Y` / `Z` and a number ·
 `⌘D` duplicate a model or feature. While placing: `Q` / `E` rotate.

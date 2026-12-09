@@ -255,6 +255,7 @@ export class TileLayer {
         const mesh = new THREE.Mesh(p.geometry, this.matFor(p.material));
         mesh.name = `material ${p.kind}${p.wall !== undefined ? ` ${p.wall + 1}` : ''}`;
         mesh.receiveShadow = true;
+        mesh.userData.roomId = room.id; // focus mode keeps a room's materials with it
         this.viewer.skins.add(mesh);
         return mesh;
       });

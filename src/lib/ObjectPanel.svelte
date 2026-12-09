@@ -3,13 +3,16 @@
   import { assetInfo, loadAsset } from '../assets/library';
   import type { ObjectPhysics, PlacedObject, Vec3 } from '../model/types';
   import { estimateMass } from '../play/mass';
+  import Advanced from './Advanced.svelte';
   import { fromBlender, rotationFromBlender, rotationToBlender, scaleFromBlender, scaleToBlender, toBlender } from '../engine/axes';
 
   interface Props {
     onDuplicate: () => void;
     onOpenLibrary: () => void;
+    /** Show the list of models (the outliner has it in the new layout). */
+    showList?: boolean;
   }
-  let { onDuplicate, onOpenLibrary }: Props = $props();
+  let { onDuplicate, onOpenLibrary, showList = true }: Props = $props();
 
   const obj = $derived(store.selectedObject);
   const info = $derived(obj ? assetInfo(obj.assetId) : undefined);
@@ -102,6 +105,7 @@
   }
 </script>
 
+{#if showList}
 <section>
   <h2>Models <small>({store.project.objects.length})</small></h2>
   {#if store.project.objects.length === 0}
@@ -119,6 +123,7 @@
   {/if}
   <button onclick={onOpenLibrary}>Add a model… <kbd>M</kbd></button>
 </section>
+{/if}
 
 {#if obj}
   <section>
@@ -157,29 +162,32 @@
       </div>
     {/if}
     <label class="check"><input type="checkbox" bind:checked={uniform} /> Keep proportions</label>
-    <div class="phys">
-      <label class="row" title="Leave empty to use the estimate from the model's kind and size">
-        <span>Mass kg</span>
-        <input
-          class="wide"
-          type="number"
-          step="0.5"
-          min="0.1"
-          value={obj.physics?.mass ?? ''}
-          placeholder={estimate !== null ? `≈ ${estimate} (estimated)` : 'estimated'}
-          onchange={setMass}
-          aria-label="Mass in kilograms"
-        />
-      </label>
-      <label class="check" title="In play mode it can't be pushed or knocked over">
-        <input type="checkbox" checked={!!obj.physics?.fixed} onchange={(e) => setPhysics({ fixed: e.currentTarget.checked })} /> Fixed in place
-      </label>
-    </div>
     <div class="buttons">
       <button onclick={onDuplicate} title="Duplicate (⌘D)">Duplicate</button>
       <button onclick={() => patch((o) => ({ ...o, position: { ...o.position, y: 0 } }))} title="Stand it on the floor">To floor</button>
       <button class="danger" onclick={() => store.deleteSelection()} title="Delete">Delete</button>
     </div>
+    <Advanced id="model-physics" title={obj.physics ? 'Play physics (changed)' : 'Play physics'}>
+      <p class="note">How the model behaves when you walk around in play mode.</p>
+      <div class="phys">
+        <label class="row" title="Leave empty to use the estimate from the model's kind and size">
+          <span>Mass kg</span>
+          <input
+            class="wide"
+            type="number"
+            step="0.5"
+            min="0.1"
+            value={obj.physics?.mass ?? ''}
+            placeholder={estimate !== null ? `≈ ${estimate} (estimated)` : 'estimated'}
+            onchange={setMass}
+            aria-label="Mass in kilograms"
+          />
+        </label>
+        <label class="check" title="In play mode it can't be pushed or knocked over">
+          <input type="checkbox" checked={!!obj.physics?.fixed} onchange={(e) => setPhysics({ fixed: e.currentTarget.checked })} /> Fixed in place
+        </label>
+      </div>
+    </Advanced>
     {#if info}
       <p class="credit">
         {#if info.source}<a href={info.source} target="_blank" rel="noreferrer">{info.name}</a>{:else}{info.name}{/if}
@@ -246,6 +254,11 @@
   }
   .ax.z {
     color: #2890ff;
+  }
+  .note {
+    margin: 0;
+    color: var(--muted);
+    font: var(--md-sys-typescale-body-small);
   }
   .phys {
     display: flex;

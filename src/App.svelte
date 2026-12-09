@@ -1,6 +1,13 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
-  import { Viewer, type ModelStyle, type PlanUnderlay, type ScanLook, type ViewMode, type WallBackground } from './engine/viewer';
+  import { onMount, untrack } from 'svelte';
+  import * as THREE from 'three/webgpu';
+  import { Viewer, type AxisView, type ModelStyle, type PlanUnderlay, type Projection, type ScanLook, type ViewMode, type WallBackground } from './engine/viewer';
+  import MenuBar, { type Menu } from './lib/MenuBar.svelte';
+  import Outliner from './lib/Outliner.svelte';
+  import ViewGizmo from './lib/ViewGizmo.svelte';
+  import ScanPanel from './lib/ScanPanel.svelte';
+  import Icon, { type IconName } from './lib/Icon.svelte';
+  import { edge } from './model/geometry';
   import { WallPhotoLayer } from './engine/wallPhotos';
   import { captureSurface, ScanSkinLayer } from './engine/scanSkin';
   import { centredPins, TileLayer } from './engine/tiles';
@@ -20,12 +27,11 @@
   import { Editor, type Tool } from './editor/editor';
   import { autoRoomFromScan, detectRoomOpenings } from './editor/actions';
   import { store } from './model/store.svelte';
-  import { emptyProject, type Feature, type Room, type WallRect } from './model/types';
+  import { emptyProject, type Feature, type Opening, type Room, type WallRect } from './model/types';
   import { groupOf, moveGroup, turnAbout } from './model/cluster';
   import { clearLocal, downloadFile, loadProjectLocal, loadScanLocal, saveProjectLocal } from './model/persist';
   import { openBundle, saveBundle } from './model/bundle';
   import { sameScanFile, scanFingerprint, scans } from './scans.svelte';
-  import Histogram from './lib/Histogram.svelte';
   import RoomPanel from './lib/RoomPanel.svelte';
   import SceneGraph from './lib/SceneGraph.svelte';
   import ExportPanel from './lib/ExportPanel.svelte';
@@ -108,6 +114,29 @@
   let modelStyle = $state<ModelStyle>('solid');
   let underlay = $state<PlanUnderlay>('density');
 
+  /** The workflow steps along the top; the properties panel shows the current one when nothing is selected. */
+  type Step = 'scan' | 'room' | 'details' | 'furnish' | 'export';
+  const STEPS: { id: Step; label: string; title: string }[] = [
+    { id: 'scan', label: 'Scan', title: 'Open a scan and set it up' },
+    { id: 'room', label: 'Room', title: 'Find or trace the rooms' },
+    { id: 'details', label: 'Details', title: 'Doors, windows, materials, features and photos' },
+    { id: 'furnish', label: 'Furnish', title: 'Place models from the library' },
+    { id: 'export', label: 'Export', title: 'Export the scene for Blender' },
+  ];
+  let step = $state<Step>('scan');
+  /** The scan whose settings the properties panel shows (step Scan). */
+  let scanShown = $state<string | null>(null);
+  /** Focus mode: the selection stays, everything else is x-rayed. */
+  let focusOn = $state(false);
+  let statsOn = $state(localStorage.getItem('scan2scene.stats') === 'on');
+  let projection = $state<Projection>('perspective');
+  let viewName = $state('User perspective');
+  let fps = $state(0);
+  /** The scan look to go back to when the scan is shown again. */
+  let shownLook: ScanLook = 'points';
+  let helpDialog = $state<HTMLDialogElement | null>(null);
+  let helpPage = $state<'keys' | 'about'>('keys');
+
   const active = $derived(scans.list.find((s) => s.id === scans.activeId));
   const activeRef = $derived(store.project.scans.find((s) => s.id === scans.activeId));
   /** Scans in the project whose file isn't loaded in this browser. */
@@ -170,11 +199,25 @@
         featureLayer = fl;
         if (import.meta.env.DEV) Object.assign(window, { __skins: sk, __viewer: v, __features: fl }); // for poking at them from the console
         editor = ed;
+        let frames = 0, since = performance.now();
+        v.onFrame(() => {
+          const name = v.viewMode === 'orbit' ? v.viewName : v.viewMode === 'plan' ? 'Plan · top orthographic' : v.viewMode === 'wall' ? 'Wall · front orthographic' : '';
+          if (name !== viewName) viewName = name;
+          if (v.viewProjection !== projection) projection = v.viewProjection;
+          frames++;
+          const now = performance.now();
+          if (now - since > 500) {
+            fps = Math.round((frames * 1000) / (now - since));
+            frames = 0;
+            since = now;
+          }
+        });
         scans.attach(v, ed);
         ed.setTool('select');
         backend = v.backend;
         status = '';
         await restoreSession();
+        step = store.project.rooms.length ? 'details' : store.project.scans.length ? 'room' : 'scan';
         sessionReady = true;
       } catch (e) {
         error = `Could not start: ${(e as Error).message}`;
@@ -263,6 +306,7 @@
       const a = store.scan(rt.id)!.alignment;
       if (first) cutHeight = Math.max(0.3, +(a.ceilingHeight - 0.15).toFixed(2));
       viewer.frameAll();
+      showScan(rt.id);
       status = reattach
         ? was && was !== name
           ? `Re-attached ${name} (was ${was}).`
@@ -561,6 +605,7 @@
     scans.clear();
     store.load(emptyProject());
     viewer?.setView('orbit');
+    pickStep('scan');
     status = 'Drop a .ply or .glb scan here, or load a sample room.';
   }
 
@@ -583,6 +628,7 @@
     const latest = store.room(r.id)!;
     const colors = scans.roomColors(latest);
     if (colors) store.updateRoom(latest.id, (x) => ({ ...x, colors }));
+    store.select({ roomId: latest.id });
     status = `Added ${r.name}${n ? ` with ${n} detected opening${n === 1 ? '' : 's'}` : ''}${colors ? ', coloured from the scan' : ''}. Drag walls or corners to refine.`;
   }
 
@@ -776,9 +822,151 @@
     viewer?.setPlanUnderlay(underlay);
   });
 
+  $effect(() => {
+    localStorage.setItem('scan2scene.stats', statsOn ? 'on' : 'off');
+  });
+  $effect(() => {
+    if (scanLook !== 'hidden') shownLook = scanLook;
+  });
+  $effect(() => {
+    // Selecting something shows its step (and its properties).
+    const s = store.selection;
+    if (!s) return;
+    untrack(() => {
+      scanShown = null;
+      step = s.objectId ? 'furnish' : s.featureId || s.openingId ? 'details' : 'room';
+    });
+  });
+  $effect(() => {
+    // Focus follows the selection; with nothing selected it ends.
+    const s = store.selection;
+    void store.project;
+    const on = focusOn;
+    if (!viewer) return;
+    if (!on || !s) {
+      viewer.setFocus(null);
+      if (on && !s) focusOn = false;
+      return;
+    }
+    const key = s.objectId ? 'objectId' : s.featureId ? 'featureId' : 'roomId';
+    const id = (s.objectId ?? s.featureId ?? s.roomId)!;
+    // After the layers have caught up with the project (their effects run first, the scene next frame).
+    requestAnimationFrame(() => viewer?.setFocus({ key, id, box: selectionBounds() }));
+  });
+
+  /** Show a workflow step in the properties panel (and drop the selection, which would cover it). */
+  function pickStep(id: Step) {
+    store.select(null);
+    materialOpen = null;
+    step = id;
+    scanShown = id === 'scan' ? (scans.activeId ?? store.project.scans[0]?.id ?? null) : null;
+  }
+
+  /** Show a scan's settings. */
+  function showScan(id: string) {
+    store.select(null);
+    materialOpen = null;
+    scans.activeId = id;
+    scanShown = id;
+    step = 'scan';
+  }
+
+  function openMaterial(id: string | null) {
+    if (id) store.select(null);
+    materialOpen = id;
+    if (id) step = 'details';
+  }
+
+  /** A door or window's box (world), a little thicker than the wall. */
+  function openingBox(r: Room, o: Opening): THREE.Box3 {
+    const e = edge(r.outline, o.wall);
+    const c = { x: e.a.x + e.dir.x * o.offset, z: e.a.z + e.dir.z * o.offset };
+    const box = new THREE.Box3();
+    for (const s of [-1, 1])
+      for (const t of [-1, 1]) {
+        const x = c.x + e.dir.x * s * (o.width / 2) + e.normal.x * t * 0.15;
+        const z = c.z + e.dir.z * s * (o.width / 2) + e.normal.z * t * 0.15;
+        box.expandByPoint(new THREE.Vector3(x, o.sill, z)).expandByPoint(new THREE.Vector3(x, o.sill + o.height, z));
+      }
+    return box;
+  }
+
+  /** World bounds of the selection (or the scan being shown). */
+  function selectionBounds(): THREE.Box3 | null {
+    const s = store.selection;
+    if (!viewer) return null;
+    if (s?.objectId) return viewer.boundsOf('objectId', s.objectId);
+    if (s?.featureId) return viewer.boundsOf('featureId', s.featureId);
+    if (s?.roomId) {
+      const r = store.room(s.roomId);
+      const o = s.openingId ? r?.openings.find((x) => x.id === s.openingId) : undefined;
+      if (r && o) return openingBox(r, o);
+      return viewer.boundsOf('roomId', s.roomId);
+    }
+    if (scanShown) return viewer.scanBounds(scanShown);
+    return null;
+  }
+
+  /** Fill the view with the selection (Blender's View Selected), or with everything. */
+  function frameSelected() {
+    if (!viewer) return;
+    const b = selectionBounds();
+    if (b) viewer.frameBox(b);
+    else viewer.frameAll();
+  }
+
+  function toggleFocus() {
+    if (!focusOn && !store.selection) {
+      status = 'Select something first: focus keeps it and x-rays everything else.';
+      return;
+    }
+    focusOn = !focusOn;
+    status = focusOn ? 'Focus: the selection stays, the rest is x-rayed. Press / again to leave.' : '';
+  }
+
+  function toggleProjection() {
+    if (!viewer || view === 'play') return;
+    if (view !== 'orbit') viewer.setView('orbit');
+    viewer.setProjection(projection === 'perspective' ? 'orthographic' : 'perspective');
+  }
+
+  function viewAxis(axis: AxisView) {
+    viewer?.viewAxis(axis);
+  }
+
+  function toggleScanShown() {
+    scanLook = scanLook === 'hidden' ? shownLook : 'hidden';
+  }
+
+  function openHelp(page: 'keys' | 'about') {
+    helpPage = page;
+    helpDialog?.showModal();
+  }
+
+  const OPPOSITE_AXIS: Record<AxisView, AxisView> = { top: 'bottom', bottom: 'top', front: 'back', back: 'front', right: 'left', left: 'right' };
+  const AXIS_KEYS: Record<string, AxisView> = { Digit1: 'front', Numpad1: 'front', Digit3: 'right', Numpad3: 'right', Digit7: 'top', Numpad7: 'top' };
+
+  /** Is a step's work started? (A tick on the step.) */
+  function stepDone(id: Step): boolean {
+    const p = store.project;
+    if (id === 'scan') return p.scans.length > 0;
+    if (id === 'room') return p.rooms.length > 0;
+    if (id === 'details') return p.materials.length > 0 || p.features.length > 0 || p.wallImages.length > 0 || p.rooms.some((r) => r.openings.length > 0);
+    if (id === 'furnish') return p.objects.length > 0;
+    return false;
+  }
+
   function onKey(e: KeyboardEvent) {
     const t = e.target as HTMLElement | null;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA')) return;
+    if (helpDialog?.open) return;
+    // Blender's numpad views: 1 front, 3 right, 7 top; Ctrl for the opposite side.
+    const axis = AXIS_KEYS[e.code];
+    if (axis && !e.metaKey && !e.altKey && viewer && view !== 'play' && !editor?.busy && !addMenu) {
+      e.preventDefault();
+      viewer.viewAxis(e.ctrlKey ? OPPOSITE_AXIS[axis] : axis);
+      return;
+    }
     if (e.metaKey || e.ctrlKey || e.altKey || !viewer || view === 'play' || editor?.busy) return;
     const k = e.key.toLowerCase();
     if (addMenu) {
@@ -799,25 +987,141 @@
     if (k === 'p') viewer.setView(view === 'plan' ? 'orbit' : 'plan');
     else if (view === 'wall' && (k === '[' || k === ']')) editor?.stepWall(k === ']' ? 1 : -1);
     else if (k === 'm') libraryOpen = !libraryOpen;
-    else if (k === 'f') viewer.frameAll();
+    else if (k === 'f' || k === 'home') viewer.frameAll();
+    else if (k === '.' || e.code === 'NumpadDecimal') frameSelected();
+    else if (k === '/' || e.code === 'NumpadDivide') toggleFocus();
+    else if (e.code === 'Digit5' || e.code === 'Numpad5') toggleProjection();
+    else if (k === '?') openHelp('keys');
     else if (k === 'enter' && tool === 'select' && document.activeElement === document.body) startPlay();
   }
 
-  const tools: { id: Tool; label: string; key: string; title: string }[] = [
-    { id: 'select', label: 'Select', key: 'V', title: 'Select (V)' },
-    { id: 'room', label: 'Room', key: '', title: 'Draw a room (Shift+A, then R)' },
-    { id: 'door', label: 'Door', key: 'D', title: 'Add doors (D)' },
-    { id: 'window', label: 'Window', key: 'W', title: 'Add windows (W)' },
+  /** The tool palette: which gizmo a selection shows (Blender's Select / Move / Rotate / Scale / Transform)… */
+  const gizmoTools: { id: GizmoMode; title: string; icon: IconName }[] = [
+    { id: 'select', title: 'Select: no gizmo (G, R and S still work) · V', icon: 'select' },
+    { id: 'translate', title: 'Move: arrows and planes (G moves straight away)', icon: 'move' },
+    { id: 'rotate', title: 'Rotate: rings and trackball (R rotates straight away)', icon: 'rotate' },
+    { id: 'scale', title: 'Scale: box handles (S scales straight away)', icon: 'scale' },
+    { id: 'all', title: 'Transform: move, rotate and scale handles together', icon: 'transform' },
+  ];
+  /** …and what to add. */
+  const addTools: { id: 'room' | 'door' | 'window' | 'model'; title: string; icon: IconName }[] = [
+    { id: 'room', title: 'Trace a room: click its corners (Shift+A, R)', icon: 'room' },
+    { id: 'door', title: 'Add doors: click a wall (D)', icon: 'door' },
+    { id: 'window', title: 'Add windows: click a wall (W)', icon: 'window' },
+    { id: 'model', title: 'Model library (M)', icon: 'model' },
   ];
 
-  /** The tool strip: which gizmo a selected model shows (Blender's Select / Move / Rotate / Scale / Transform). */
-  const gizmoTools: { id: GizmoMode; title: string; icon: string }[] = [
-    { id: 'select', title: 'Select: no gizmo (G, R and S still work)', icon: 'M5 3l12 8-5 1 3 6-2 1-3-6-4 4z' },
-    { id: 'translate', title: 'Move: arrows and planes (G moves straight away)', icon: 'M12 2l3 3h-2v6h6V9l3 3-3 3v-2h-6v6h2l-3 3-3-3h2v-6H5v2l-3-3 3-3v2h6V5H9z' },
-    { id: 'rotate', title: 'Rotate: rings and trackball (R rotates straight away)', icon: 'M12 4a8 8 0 1 0 8 8h-2a6 6 0 1 1-6-6v3l4-4-4-4z' },
-    { id: 'scale', title: 'Scale: box handles (S scales straight away)', icon: 'M3 3h7v2H6.4l5 5-1.4 1.4-5-5V10H3zm18 18h-7v-2h3.6l-5-5 1.4-1.4 5 5V14h2z' },
-    { id: 'all', title: 'Transform: move, rotate and scale handles together', icon: 'M12 2l3 3h-2v4.1A3 3 0 0 1 14.9 11H19V9l3 3-3 3v-2h-4.1A3 3 0 0 1 13 14.9V19h2l-3 3-3-3h2v-4.1A3 3 0 0 1 9.1 13H5v2l-3-3 3-3v2h4.1A3 3 0 0 1 11 9.1V5H9z' },
-  ];
+  function pickGizmo(id: GizmoMode) {
+    if (tool !== 'select') editor?.setTool('select');
+    editor?.setGizmoMode(id);
+  }
+
+  function pickAddTool(id: (typeof addTools)[number]['id']) {
+    if (id === 'model') libraryOpen = !libraryOpen;
+    else editor?.setTool(tool === id ? 'select' : id);
+  }
+
+  const hasSel = $derived(!!store.selection);
+  const menus = $derived.by((): Menu[] => {
+    const rooms = store.project.rooms.length > 0;
+    const sc = scans.list.length > 0;
+    const act = active;
+    return [
+      {
+        label: 'File',
+        items: [
+          { label: 'New project', run: newProject },
+          { label: 'Open…', file: { accept: '.json,.scan2scene,.ply', onfiles: (f) => onFiles(f) } },
+          { label: 'Save', key: '', run: saveProject, disabled: !rooms },
+          { divider: true },
+          { label: 'Add a scan…', file: { accept: '.ply,.glb,.gltf', multiple: true, onfiles: (f) => onFiles(f, true) }, disabled: busy || !viewer },
+          ...samples.map((sm) => ({ label: sm.short, run: () => loadSample(sm.file), disabled: busy || !viewer })),
+          { divider: true },
+          { label: 'Export for Blender…', run: () => pickStep('export') },
+        ],
+      },
+      {
+        label: 'Edit',
+        items: [
+          { label: 'Undo', key: '⌘Z', run: () => store.undo(), disabled: !store.canUndo },
+          { label: 'Redo', key: '⇧⌘Z', run: () => store.redo(), disabled: !store.canRedo },
+          { divider: true },
+          { label: 'Duplicate', key: '⌘D', run: () => editor?.duplicateSelection(), disabled: !hasSel },
+          { label: 'Delete', key: '⌫', run: () => store.deleteSelection(), disabled: !hasSel },
+          { label: 'Deselect', key: 'Esc', run: () => store.select(null), disabled: !hasSel },
+          { divider: true },
+          { label: 'Snap while moving', checked: snapOn, run: () => (snapOn = !snapOn) },
+          ...SNAP_STEPS.map((st, i) => ({ label: `Steps: ${st.label}`, checked: snapStep === i, run: () => (snapStep = i) })),
+          { divider: true },
+          { label: 'Axes: global', checked: orientation === 'global', run: () => (orientation = 'global') },
+          { label: 'Axes: the model’s own', checked: orientation === 'local', run: () => (orientation = 'local') },
+        ],
+      },
+      {
+        label: 'View',
+        items: [
+          { label: '3D view', checked: view === 'orbit', run: () => viewer?.setView('orbit') },
+          { label: 'Plan view', key: 'P', checked: view === 'plan', run: () => viewer?.setView('plan') },
+          { label: 'Wall view', checked: view === 'wall', run: openWallView, disabled: !rooms },
+          { divider: true },
+          { label: 'Orthographic', key: '5', checked: projection === 'orthographic' && view === 'orbit', run: toggleProjection },
+          { label: 'Front', key: '1', run: () => viewAxis('front') },
+          { label: 'Right', key: '3', run: () => viewAxis('right') },
+          { label: 'Top', key: '7', run: () => viewAxis('top') },
+          { label: 'Frame all', key: 'F', run: () => viewer?.frameAll() },
+          { label: 'Frame selected', key: '.', run: frameSelected },
+          { label: 'Focus on selection', key: '/', checked: focusOn, run: toggleFocus, disabled: !hasSel && !focusOn },
+          { divider: true },
+          { label: 'Scan as points', checked: scanLook === 'points', run: () => (scanLook = 'points'), disabled: !sc },
+          { label: 'Scan as textured mesh', checked: scanLook === 'mesh', run: () => (scanLook = 'mesh'), disabled: !scans.list.some((x) => x.textured) },
+          { label: 'Hide the scan', checked: scanLook === 'hidden', run: () => (scanLook = 'hidden'), disabled: !sc },
+          { divider: true },
+          { label: 'Model solid', checked: modelStyle === 'solid', run: () => (modelStyle = 'solid') },
+          { label: 'Model ghosted', checked: modelStyle === 'ghost', run: () => (modelStyle = 'ghost') },
+          { label: 'Hide the model', checked: modelStyle === 'hidden', run: () => (modelStyle = 'hidden') },
+          { label: 'Shadows', checked: shadowsOn, run: () => (shadowsOn = !shadowsOn) },
+          { label: 'Cut away the ceiling', checked: cutOn, run: () => (cutOn = !cutOn) },
+          { divider: true },
+          { label: 'Statistics', checked: statsOn, run: () => (statsOn = !statsOn) },
+          ...(canRecord ? [{ label: recording ? 'Stop recording and save' : 'Record a video…', run: toggleRecording }] : []),
+        ],
+      },
+      {
+        label: 'Add',
+        items: [
+          { label: 'Room', key: 'R', run: () => pickAdd('room') },
+          { label: 'Door', key: 'D', run: () => pickAdd('door'), disabled: !rooms },
+          { label: 'Window', key: 'W', run: () => pickAdd('window'), disabled: !rooms },
+          { label: 'Model…', key: 'M', run: () => pickAdd('model') },
+          { divider: true },
+          { label: 'Feature on a wall', run: () => pickAdd('feature'), disabled: !rooms },
+          { label: 'Free plane', run: () => pickAdd('plane') },
+          { label: 'Tiling material…', run: () => pickStep('details') },
+        ],
+      },
+      {
+        label: 'Scan',
+        items: [
+          { label: 'Scan settings', run: () => pickStep('scan'), disabled: !sc },
+          { label: 'Auto room from scan', run: autoRoom, disabled: !act?.walls },
+          { divider: true },
+          { label: 'Y up (ARKit, most apps)', checked: act?.upAxis === 'y', run: () => setUpAxis('y'), disabled: !act || busy },
+          { label: 'Z up (LAS / CAD exports)', checked: act?.upAxis === 'z', run: () => setUpAxis('z'), disabled: !act || busy },
+          { divider: true },
+          { label: 'Turn ⟲ 90°', run: () => act && turnScan(act.id, 90), disabled: !act },
+          { label: 'Turn ⟳ 90°', run: () => act && turnScan(act.id, -90), disabled: !act },
+        ],
+      },
+      {
+        label: 'Help',
+        items: [
+          { label: 'Keyboard shortcuts', key: '?', run: () => openHelp('keys') },
+          { label: 'About SceneScheme', run: () => openHelp('about') },
+          { label: 'Source on GitHub', href: 'https://github.com/pipebrain/scenescheme' },
+        ],
+      },
+    ];
+  });
 
   const addItems = [
     { id: 'room', label: 'Room', key: 'R' },
@@ -839,160 +1143,62 @@
 
 <svelte:window onkeydown={onKey} />
 
-<div class="app">
-  <aside class="panel" inert={view === 'play'} class:dim={view === 'play'}>
-    <header>
-      <h1><img src="{import.meta.env.BASE_URL}logo.svg" alt="" />SceneScheme</h1>
-      <span class="badge" class:warn={backend === 'WebGL2'} title="Rendering backend">{backend}</span>
-    </header>
-
-    <section>
-      <h2>Project</h2>
-      <label class="row">
-        <span>Name</span>
-        <input class="wide" value={store.project.name} onchange={(e) => store.setName(e.currentTarget.value || 'Untitled')} />
-      </label>
-      <div class="buttons">
-        <button onclick={newProject}>New</button>
-        <label class="button">
-          Open…
-          <input type="file" accept=".json,.scan2scene,.ply" hidden onchange={(e) => onFiles(e.currentTarget.files)} />
-        </label>
-        <button onclick={saveProject} disabled={!store.project.rooms.length}>Save</button>
+<div class="app" class:playing={view === 'play'}>
+  <header class="topbar" inert={view === 'play'}>
+    <div class="brand">
+      <img src="{import.meta.env.BASE_URL}logo.svg" alt="" />
+      <div class="names">
+        <span class="appname">SceneScheme</span>
+        <input class="projname" value={store.project.name} aria-label="Project name" title="Project name" onchange={(e) => store.setName(e.currentTarget.value.trim() || 'Untitled')} />
       </div>
-      <StorageLine ready={sessionReady} holdFree={!!materialOpen || busy} />
-    </section>
+    </div>
+    <MenuBar {menus} />
 
-    <section>
-      <h2>Scans <small>({store.project.scans.length})</small></h2>
-      {#if store.project.scans.length}
-        <ul class="scanlist">
-          {#each store.project.scans as ref (ref.id)}
-            {@const rt = scans.list.find((s) => s.id === ref.id)}
-            <li class:active={ref.id === scans.activeId}>
-              {#if rt}
-                <button class="pick" onclick={() => (scans.activeId = ref.id)} title={ref.fileName}>
-                  <span class="name">{ref.fileName}</span>
-                  <small>{fmt(rt.raw.positions.length / 3)} pts</small>
-                </button>
-              {:else}
-                <label class="button pick missing" class:disabled={busy} title="{ref.fileName} isn't in this browser: pick the scan file to re-attach it (it can have another name)">
-                  <span class="name">{ref.fileName}</span>
-                  <small>not loaded · Locate file…</small>
-                  <input type="file" accept=".ply,.glb,.gltf" hidden disabled={busy} onchange={(e) => locateScan(ref.id, e.currentTarget)} />
-                </label>
-              {/if}
-              <button class="x" onclick={() => removeScan(ref.id)} title="Remove this scan">✕</button>
-            </li>
-          {/each}
-        </ul>
-      {/if}
-      <label class="button primary">
-        {store.project.scans.length ? 'Add a scan (.ply, .glb)…' : 'Open a scan (.ply, .glb)…'}
-        <input type="file" accept=".ply,.glb,.gltf" multiple hidden onchange={(e) => onFiles(e.currentTarget.files, true)} />
-      </label>
-      <div class="buttons two">
-        {#each samples as sm (sm.file)}
-          <button onclick={() => loadSample(sm.file)} disabled={busy || !viewer} title="Load the synthetic {sm.label.toLowerCase()} scan">{sm.short}</button>
-        {/each}
+    <ol class="steps" aria-label="Workflow">
+      {#each STEPS as st, i (st.id)}
+        {@const current = step === st.id && !store.selection && !materialOpen}
+        {@const done = stepDone(st.id)}
+        <li>
+          <button class="step" class:current class:here={step === st.id} aria-current={current ? 'step' : undefined} title={st.title} onclick={() => pickStep(st.id)}>
+            <span class="num" class:done={done && step !== st.id}>{#if done && step !== st.id}<Icon name="check" size={12} />{:else}{i + 1}{/if}</span>
+            {st.label}
+          </button>
+          {#if i < STEPS.length - 1}<span class="sep" aria-hidden="true"><Icon name="chevronRight" size={12} /></span>{/if}
+        </li>
+      {/each}
+    </ol>
+
+    <div class="actions">
+      <button class="icon" onclick={() => store.undo()} disabled={!store.canUndo} title="Undo (⌘Z)" aria-label="Undo"><Icon name="undo" /></button>
+      <button class="icon" onclick={() => store.redo()} disabled={!store.canRedo} title="Redo (⇧⌘Z)" aria-label="Redo"><Icon name="redo" /></button>
+      <div class="segmented" role="group" aria-label="View">
+        <button aria-pressed={view === 'orbit'} class:on={view === 'orbit'} onclick={() => viewer?.setView('orbit')} title="3D view">3D</button>
+        <button aria-pressed={view === 'plan'} class:on={view === 'plan'} onclick={() => viewer?.setView('plan')} title="Plan view (P)">Plan</button>
+        <button aria-pressed={view === 'wall'} class:on={view === 'wall'} onclick={openWallView} disabled={!store.project.rooms.length} title="Look straight at a wall to place doors and windows and pin photos (or double-click a wall in 3D)">Wall</button>
       </div>
-      {#if active}
-        <label class="row">
-          <span>Up axis</span>
-          <select value={active.upAxis} onchange={(e) => setUpAxis(e.currentTarget.value as UpAxis)} disabled={busy}>
-            <option value="y">Y up (ARKit, most apps)</option>
-            <option value="z">Z up (LAS / CAD exports)</option>
-          </select>
-        </label>
-        <dl>
-          <dt>Shown</dt><dd>{fmt(scans.list.reduce((n, s) => n + s.shown, 0))} pts · {active.downsampleMs.toFixed(0)} ms (WASM)</dd>
-        </dl>
-      {/if}
-      {#if scans.list.length}
-        <label class="row">
-          <span>Voxel</span>
-          <input type="range" min="0.5" max="10" step="0.5" bind:value={voxelCm} oninput={onVoxelInput} />
-          <output>{voxelCm} cm</output>
-        </label>
-        <label class="row">
-          <span>Point size</span>
-          <input type="range" min="0.5" max="4" step="0.1" bind:value={pointScale} />
-          <output>{pointScale.toFixed(1)}×</output>
-        </label>
-        <label class="row" title="How the scan shows in the 3D and play views. A textured mesh needs a mesh scan (.glb).">
-          <span>Show scan</span>
-          <select bind:value={scanLook}>
-            <option value="points">Points</option>
-            <option value="mesh" disabled={!scans.list.some((s) => s.textured)}>Textured mesh</option>
-            <option value="hidden">Hidden</option>
-          </select>
-        </label>
-      {/if}
-    </section>
+      <button class="tonal play" onclick={startPlay} disabled={!store.project.rooms.length} title="Walk around with physics: push the models (Enter)"><Icon name="play" size={14} />Play</button>
+      <button class="primary" onclick={() => pickStep('export')} title="Export the scene for Blender">Export</button>
+    </div>
+  </header>
 
-    {#if active && activeRef}
-      {@const a = activeRef.alignment}
-      <section>
-        <h2>Room analysis <small>{active.name} · Rust → WASM, {active.result.ms.toFixed(0)} ms</small></h2>
-        <Histogram histogram={active.result.histogram} histMin={active.result.histMin} histBin={active.result.histBin} floor={active.result.floor} ceiling={active.result.ceiling} />
-        <dl>
-          <dt>Ceiling height</dt><dd>{m(a.ceilingHeight)}</dd>
-          <dt>Walls found</dt><dd>{active.walls ? active.walls.linesX.length + active.walls.linesZ.length : 0}</dd>
-        </dl>
-        <label class="row">
-          <span>Wall angle</span>
-          <input type="number" step="0.1" value={a.yawDeg.toFixed(1)} onchange={(e) => scans.setYaw(active.id, parseFloat(e.currentTarget.value))} />
-          <output>°</output>
-        </label>
-        <div class="buttons two">
-          <button onclick={() => turnScan(active.id, 90)} title="Turn this scan, its rooms and everything linked to them 90° anticlockwise">Turn ⟲ 90°</button>
-          <button onclick={() => turnScan(active.id, -90)} title="Turn this scan, its rooms and everything linked to them 90° clockwise">Turn ⟳ 90°</button>
-        </div>
-        <label class="check"><input type="checkbox" bind:checked={cutOn} /> Cut away ceiling</label>
-        {#if cutOn}
-          <label class="row">
-            <span>Cut at</span>
-            <input type="range" min="0.3" max={+(a.ceilingHeight + 0.2).toFixed(2)} step="0.05" bind:value={cutHeight} />
-            <output>{cutHeight.toFixed(2)} m</output>
-          </label>
-        {/if}
-        <button onclick={autoRoom} disabled={!active.walls}>Auto room from scan</button>
-      </section>
-    {/if}
-
-    <RoomPanel
-      canDetect={scans.list.length > 0}
-      canTexture={scans.list.some((s) => s.textured)}
-      onDetect={detect}
-      sampleColors={(r) => scans.roomColors(r)}
-      onError={(msg) => (error = msg)}
-      onConnected={(msg) => {
-        error = '';
-        status = msg;
-        // After the moved scan's points have followed (effects run first).
-        requestAnimationFrame(() => viewer?.frameAll());
-      }}
-    />
-    <MaterialsList
-      canCapture={scans.list.some((s) => s.textured)}
-      openId={materialOpen}
-      onOpen={(id) => (materialOpen = id)}
-      onCapture={captureMaterial}
-      onError={(msg) => (error = msg)}
-    />
-    <FeaturesList
-      drawing={drawingFeature}
-      onAddWall={addWallFeature}
-      onAddFree={addFreeFeature}
-      onCancel={() => editor?.cancelPhotoRect()}
-    />
-    <SceneGraph onError={(msg) => (error = msg)} />
-
-    <ObjectPanel onDuplicate={() => editor?.duplicateSelection()} onOpenLibrary={() => (libraryOpen = true)} />
-
-    <ExportPanel getScan={() => scans.exportPoints()} hasScan={scans.list.length > 0} getSkins={(id) => skins?.partsFor(id) ?? Promise.resolve([])} />
-
-    <footer>MIT licensed · photos, scan textures, materials &amp; features</footer>
+  <aside class="outliner" aria-label="Scene" inert={view === 'play'}>
+    <div class="scroll">
+      <Outliner
+        {scanShown}
+        {materialOpen}
+        {busy}
+        onPickScan={showScan}
+        onLocateScan={locateScan}
+        onRemoveScan={removeScan}
+        onAddScans={(f) => onFiles(f, true)}
+        onAddRoom={() => pickAdd('room')}
+        onAddModel={() => (libraryOpen = true)}
+        onAddFeature={() => pickStep('details')}
+        onAddMaterial={() => pickStep('details')}
+        onPickMaterial={(id) => openMaterial(id)}
+      />
+    </div>
+    <div class="storebox"><StorageLine ready={sessionReady} holdFree={!!materialOpen || busy} /></div>
   </aside>
 
   <main
@@ -1015,13 +1221,59 @@
   >
     <div class="canvas" bind:this={canvasHost}></div>
 
-    <div class="toolstrip" hidden={view === 'play'} role="toolbar" aria-label="Transform tools">
-      {#each gizmoTools as g (g.id)}
-        <button class:active={gizmoMode === g.id} onclick={() => editor?.setGizmoMode(g.id)} title={g.title} aria-label={g.title}>
-          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d={g.icon} fill="currentColor" /></svg>
-        </button>
-      {/each}
-    </div>
+    {#if view !== 'play' && viewer}
+      <div class="viewname">
+        <span>{viewName}</span>
+        {#if view === 'plan'}
+          <select bind:value={underlay} title="What to trace over in plan view" aria-label="Trace over">
+            <option value="density">Trace over: wall map</option>
+            <option value="points">Trace over: points</option>
+            <option value="both">Trace over: both</option>
+          </select>
+        {:else if view === 'wall'}
+          <select bind:value={wallBg} title="What the wall view shows behind the model" aria-label="Behind the model">
+            <option value="scan">Behind: scan</option>
+            <option value="density">Behind: density</option>
+            <option value="both">Behind: both</option>
+          </select>
+        {/if}
+      </div>
+
+      <div class="palette" role="toolbar" aria-label="Tools">
+        {#each gizmoTools as g (g.id)}
+          <button class:active={tool === 'select' && gizmoMode === g.id} aria-pressed={tool === 'select' && gizmoMode === g.id} onclick={() => pickGizmo(g.id)} title={g.title} aria-label={g.title}>
+            <Icon name={g.icon} />
+          </button>
+        {/each}
+        <span class="rule" aria-hidden="true"></span>
+        {#each addTools as t (t.id)}
+          {@const on = t.id === 'model' ? libraryOpen || tool === 'place' : tool === t.id}
+          <button class:active={on} aria-pressed={on} onclick={() => pickAddTool(t.id)} disabled={(t.id === 'door' || t.id === 'window') && !store.project.rooms.length} title={t.title} aria-label={t.title}>
+            <Icon name={t.icon} />
+          </button>
+        {/each}
+      </div>
+
+      <div class="nav">
+        {#if view === 'orbit'}<ViewGizmo {viewer} onAxis={viewAxis} onReset={() => viewer?.resetView()} />{/if}
+        <div class="navbtns" role="toolbar" aria-label="View controls">
+          <button class:active={projection === 'orthographic' && view === 'orbit'} aria-pressed={projection === 'orthographic' && view === 'orbit'} onclick={toggleProjection} title="Perspective / orthographic (5)" aria-label="Orthographic">
+            <Icon name={projection === 'orthographic' && view === 'orbit' ? 'cubeFlat' : 'cube'} />
+          </button>
+          <button onclick={() => viewer?.frameAll()} title="Frame all (F / Home)" aria-label="Frame all"><Icon name="frameAll" /></button>
+          <button onclick={frameSelected} title="Frame selected (.)" aria-label="Frame selected"><Icon name="frameSel" /></button>
+          <button class:active={focusOn} aria-pressed={focusOn} onclick={toggleFocus} disabled={!hasSel && !focusOn} title="Focus: keep the selection, x-ray the rest (/)" aria-label="Focus on the selection"><Icon name="focus" /></button>
+          <button class:active={scanLook !== 'hidden'} aria-pressed={scanLook !== 'hidden'} onclick={toggleScanShown} disabled={!scans.list.length} title={scanLook === 'hidden' ? 'Show the scan' : 'Hide the scan'} aria-label="Show the scan"><Icon name={scanLook === 'hidden' ? 'eyeOff' : 'eye'} /></button>
+        </div>
+      </div>
+    {/if}
+
+    {#if focusOn && view !== 'play'}
+      <div class="focuschip" role="status">
+        <span>Focus · the rest is x-rayed</span>
+        <button onclick={toggleFocus} title="Leave focus (/)">Leave</button>
+      </div>
+    {/if}
 
     {#if addMenu}
       <div class="addmenu" style="left: {addMenu.x}px; top: {addMenu.y}px" role="menu">
@@ -1031,77 +1283,6 @@
         {/each}
       </div>
     {/if}
-
-    <div class="toolbar" hidden={view === 'play'}>
-      <div class="group" role="toolbar" aria-label="Tools">
-        {#each tools as t (t.id)}
-          <button class:active={tool === t.id} onclick={() => editor?.setTool(t.id)} title={t.title}>
-            {t.label}{#if t.key}&nbsp;<kbd>{t.key}</kbd>{/if}
-          </button>
-        {/each}
-      </div>
-      <div class="group" role="toolbar" aria-label="Models">
-        <button class:active={libraryOpen} onclick={() => (libraryOpen = !libraryOpen)} title="Model library (M)">Models <kbd>M</kbd></button>
-      </div>
-      <div class="group" role="toolbar" aria-label="Transform settings">
-        <select bind:value={orientation} title="Which axes X / Y / Z and the gizmo use: the world's, or the model's own (Local)">
-          <option value="global">Global</option>
-          <option value="local">Local</option>
-        </select>
-        <button class:active={snapOn} onclick={() => (snapOn = !snapOn)} title="Snap moves, turns and scaling to steps (hold Ctrl while dragging to do the opposite)">
-          <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" style="vertical-align: -2px"><path fill="currentColor" d="M5 3h4v8a3 3 0 0 0 6 0V3h4v8a7 7 0 0 1-14 0zm0 2v2h4V5zm10 0v2h4V5z" /></svg>
-          Snap
-        </button>
-        <select bind:value={snapStep} title="Snapping steps">
-          {#each SNAP_STEPS as st, i (i)}
-            <option value={i}>{st.label}</option>
-          {/each}
-        </select>
-      </div>
-      <div class="group" role="toolbar" aria-label="View">
-        <button class:active={view === 'orbit'} onclick={() => viewer?.setView('orbit')} title="3D view">3D</button>
-        <button class:active={view === 'plan'} onclick={() => viewer?.setView('plan')} title="Plan view (P)">Plan <kbd>P</kbd></button>
-        <button class:active={view === 'wall'} onclick={openWallView} disabled={!store.project.rooms.length} title="Look straight at a wall to place doors and windows and pin photos (or double-click a wall in 3D)">Wall</button>
-        <button onclick={startPlay} disabled={!store.project.rooms.length} title="Walk around with physics: push the models (Enter)">Play ▶</button>
-        <button onclick={() => viewer?.frameAll()} title="Frame all (F)">Frame <kbd>F</kbd></button>
-        {#if canRecord}
-          <button class:rec={recording} onclick={toggleRecording} title="Record a video of the 3D view; click again to stop and save it">{recording ? '■ Stop' : '● Rec'}</button>
-        {/if}
-      </div>
-      <div class="group" role="toolbar" aria-label="History">
-        <button onclick={() => store.undo()} disabled={!store.canUndo} title="Undo (⌘Z)">Undo</button>
-        <button onclick={() => store.redo()} disabled={!store.canRedo} title="Redo (⇧⌘Z)">Redo</button>
-      </div>
-      <div class="group">
-        <select bind:value={modelStyle} title="How the model is drawn">
-          <option value="solid">Model: solid</option>
-          <option value="ghost">Model: ghost</option>
-          <option value="hidden">Model: hidden</option>
-        </select>
-        <button class:active={shadowsOn} onclick={() => (shadowsOn = !shadowsOn)} title="Shadows (turn off if the view is slow)">Shadows</button>
-        {#if view === 'orbit' && scans.list.length}
-          <select bind:value={scanLook} title="How the scan shows in the 3D view and in play (the same setting)">
-            <option value="points">Scan: points</option>
-            <option value="mesh" disabled={!scans.list.some((s) => s.textured)}>Scan: textured mesh</option>
-            <option value="hidden">Scan: hidden</option>
-          </select>
-        {/if}
-        {#if view === 'wall'}
-          <select bind:value={wallBg} title="What the wall view shows behind the model">
-            <option value="scan">Behind: scan</option>
-            <option value="density">Behind: density</option>
-            <option value="both">Behind: both</option>
-          </select>
-        {/if}
-        {#if view === 'plan'}
-          <select bind:value={underlay} title="What to trace over in plan view">
-            <option value="density">Under: wall map</option>
-            <option value="points">Under: points</option>
-            <option value="both">Under: both</option>
-          </select>
-        {/if}
-      </div>
-    </div>
 
     {#if !scans.list.length && !busy && !store.project.rooms.length}
       <div class="empty">
@@ -1122,33 +1303,11 @@
         <button class:active={suggestOn} onclick={() => (suggestOn = !suggestOn)} title="Show the doors and windows the scan suggests (click one to add it)">Suggestions</button>
         <button class:active={photosOpen} onclick={() => (photosOpen = !photosOpen)} title="Photos on this wall">Photos</button>
       </div>
-      {#if photosOpen && editor && !store.selection?.featureId}
+      {#if photosOpen && editor}
         {#key wallView.roomId + ':' + wallView.wall}
           <PhotoPanel wall={wallView} {editor} onClose={() => (photosOpen = false)} onError={(msg) => (error = msg)} />
         {/key}
       {/if}
-    {/if}
-    {#if store.selection?.featureId && view !== 'play' && !materialOpen}
-      {#key store.selection.featureId}
-        <FeaturePanel
-          featureId={store.selection.featureId}
-          canCapture={scans.list.some((s) => s.textured)}
-          canEstimate={scans.list.length > 0}
-          onCapture={captureFeatureImage}
-          onCaptureRelief={captureFeatureRelief}
-          onEstimate={(id) => {
-            const f = store.feature(id);
-            return f && 'roomId' in f.host ? estimateWallDepth(f.host.roomId, f.host.wall, f.host.rect) : null;
-          }}
-          onClose={() => store.select(null)}
-          onError={(msg) => (error = msg)}
-        />
-      {/key}
-    {/if}
-    {#if materialOpen && view !== 'play'}
-      {#key materialOpen}
-        <MaterialPanel materialId={materialOpen} onClose={() => (materialOpen = null)} />
-      {/key}
     {/if}
     {#if libraryOpen && view !== 'play' && view !== 'wall'}
       <LibraryPanel
@@ -1178,7 +1337,23 @@
     {#if recording}
       <div class="recbadge" aria-live="polite">● REC {fmtTime(recSeconds)}</div>
     {/if}
-    <div class="status" class:error={!!error}>
+
+    <div class="corner">
+      {#if statsOn && view !== 'play'}
+        <div class="stats" aria-label="Statistics">
+          <div class="head">Statistics</div>
+          <dl>
+            <dt>Points shown</dt><dd>{fmt(scans.list.reduce((n, s) => n + s.shown, 0))}</dd>
+            <dt>In the scans</dt><dd>{fmt(scans.list.reduce((n, s) => n + s.raw.positions.length / 3, 0))}</dd>
+            {#if active}
+              <dt>Analysis</dt><dd>{active.result.ms.toFixed(0)} ms (Rust → WASM)</dd>
+              <dt>Thinning</dt><dd>{active.downsampleMs.toFixed(0)} ms · {voxelCm} cm voxels</dd>
+            {/if}
+            <dt>Rendering</dt><dd>{backend} · {fps} fps</dd>
+            <dt>Model</dt><dd>{store.project.rooms.length} rooms · {store.project.objects.length} models</dd>
+          </dl>
+        </div>
+      {/if}
       {#if missing.length && !missingNoticeClosed && view !== 'play' && !busy}
         <div class="missingnotice" role="status">
           <div class="lines">
@@ -1192,16 +1367,153 @@
             </div>
           {/each}
           </div>
-          <button class="x" onclick={() => (missingNoticeClosed = true)} title="Close (the Scans panel still lists it)">✕</button>
+          <button class="x" onclick={() => (missingNoticeClosed = true)} title="Close (the scan list still has it)">✕</button>
         </div>
       {/if}
-      {#if readout}
-        <div class="readout" aria-live="polite">{readout}</div>
-      {/if}
-      {#if error}{error}{:else}
-        {#if status && !readout}<div>{status}</div>{/if}
-        {#if hint && view !== 'play'}<div class="hintline">{hint}</div>{/if}
-      {/if}
     </div>
+    {#if readout}
+      <div class="readout" aria-live="polite">{readout}</div>
+    {:else if hint && view !== 'play'}
+      <div class="hintchip">{hint}</div>
+    {/if}
   </main>
+
+  <aside class="inspector panel" aria-label="Properties" inert={view === 'play'}>
+    {#if materialOpen}
+      {#key materialOpen}
+        <MaterialPanel materialId={materialOpen} onClose={() => (materialOpen = null)} />
+      {/key}
+    {:else if store.selection?.featureId}
+      {#key store.selection.featureId}
+        <FeaturePanel
+          featureId={store.selection.featureId}
+          canCapture={scans.list.some((s) => s.textured)}
+          canEstimate={scans.list.length > 0}
+          onCapture={captureFeatureImage}
+          onCaptureRelief={captureFeatureRelief}
+          onEstimate={(id) => {
+            const f = store.feature(id);
+            return f && 'roomId' in f.host ? estimateWallDepth(f.host.roomId, f.host.wall, f.host.rect) : null;
+          }}
+          onClose={() => store.select(null)}
+          onError={(msg) => (error = msg)}
+        />
+      {/key}
+    {:else if store.selection?.objectId}
+      <ObjectPanel showList={false} onDuplicate={() => editor?.duplicateSelection()} onOpenLibrary={() => (libraryOpen = true)} />
+    {:else if store.selection?.roomId}
+      <RoomPanel
+        showList={false}
+        canDetect={scans.list.length > 0}
+        canTexture={scans.list.some((s) => s.textured)}
+        onDetect={detect}
+        sampleColors={(r) => scans.roomColors(r)}
+        onError={(msg) => (error = msg)}
+        onConnected={(msg) => {
+          error = '';
+          status = msg;
+          // After the moved scan's points have followed (effects run first).
+          requestAnimationFrame(() => viewer?.frameAll());
+        }}
+      />
+      <SceneGraph onError={(msg) => (error = msg)} />
+    {:else if step === 'scan'}
+      <ScanPanel
+        scanId={scanShown ?? scans.activeId}
+        {busy}
+        ready={!!viewer}
+        bind:voxelCm
+        bind:pointScale
+        bind:scanLook
+        bind:cutOn
+        bind:cutHeight
+        {samples}
+        onSample={loadSample}
+        onFiles={(f) => onFiles(f, true)}
+        {onVoxelInput}
+        onUpAxis={setUpAxis}
+        onAutoRoom={autoRoom}
+        onTurn={(deg) => active && turnScan(active.id, deg)}
+      />
+    {:else if step === 'room'}
+      <section>
+        <p class="kind">Step 2</p>
+        <h2 class="title">Rooms</h2>
+        <p class="note">Let SceneScheme find the walls in the scan, or trace the room by clicking its corners. Pick a room on the left to change it.</p>
+        <button class="tonal" onclick={autoRoom} disabled={!active?.walls} title={active?.walls ? 'Find the walls in the scan' : 'Needs a scan'}>Auto room from scan</button>
+        <button onclick={() => pickAdd('room')}>Trace a room <kbd>R</kbd></button>
+      </section>
+      <SceneGraph onError={(msg) => (error = msg)} />
+    {:else if step === 'details'}
+      <section>
+        <p class="kind">Step 3</p>
+        <h2 class="title">Details</h2>
+        <p class="note">Add doors and windows (<kbd>D</kbd>, <kbd>W</kbd>), tiling materials, features such as a fireplace or a picture, and photos on walls in the wall view.</p>
+        <button onclick={openWallView} disabled={!store.project.rooms.length}>Open the wall view</button>
+      </section>
+      <MaterialsList
+        canCapture={scans.list.some((s) => s.textured)}
+        openId={materialOpen}
+        onOpen={(id) => openMaterial(id)}
+        onCapture={captureMaterial}
+        onError={(msg) => (error = msg)}
+      />
+      <FeaturesList
+        drawing={drawingFeature}
+        onAddWall={addWallFeature}
+        onAddFree={addFreeFeature}
+        onCancel={() => editor?.cancelPhotoRect()}
+      />
+    {:else if step === 'furnish'}
+      <ObjectPanel onDuplicate={() => editor?.duplicateSelection()} onOpenLibrary={() => (libraryOpen = true)} />
+    {:else}
+      <ExportPanel getScan={() => scans.exportPoints()} hasScan={scans.list.length > 0} getSkins={(id) => skins?.partsFor(id) ?? Promise.resolve([])} />
+    {/if}
+  </aside>
+
+  <footer class="statusbar">
+    <span class="msg" class:error={!!error} aria-live="polite">{error || status}</span>
+    <span class="badge" class:warn={backend === 'WebGL2'} title="Rendering backend">{backend}</span>
+    <button class="text" class:on={statsOn} aria-pressed={statsOn} onclick={() => (statsOn = !statsOn)} title="Points, timings and the scan's height histogram"><Icon name="stats" size={14} />Statistics</button>
+  </footer>
 </div>
+
+<dialog class="help" bind:this={helpDialog} aria-label={helpPage === 'keys' ? 'Keyboard shortcuts' : 'About SceneScheme'}>
+  <header>
+    <h2>{helpPage === 'keys' ? 'Keyboard shortcuts' : 'About SceneScheme'}</h2>
+    <button class="icon" onclick={() => helpDialog?.close()} aria-label="Close"><Icon name="close" /></button>
+  </header>
+  {#if helpPage === 'keys'}
+    <div class="keys">
+      <section>
+        <h3>View</h3>
+        <dl>
+          <dt><kbd>1</kbd> <kbd>3</kbd> <kbd>7</kbd></dt><dd>Front, right, top (Ctrl: the other side)</dd>
+          <dt><kbd>5</kbd></dt><dd>Perspective / orthographic</dd>
+          <dt><kbd>F</kbd> <kbd>Home</kbd></dt><dd>Frame all</dd>
+          <dt><kbd>.</kbd></dt><dd>Frame selected</dd>
+          <dt><kbd>/</kbd></dt><dd>Focus: x-ray all but the selection</dd>
+          <dt><kbd>P</kbd></dt><dd>Plan view</dd>
+          <dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>Previous / next wall (wall view)</dd>
+        </dl>
+      </section>
+      <section>
+        <h3>Edit</h3>
+        <dl>
+          <dt><kbd>G</kbd> <kbd>R</kbd> <kbd>S</kbd></dt><dd>Move, rotate, scale</dd>
+          <dt><kbd>⇧A</kbd></dt><dd>Add menu</dd>
+          <dt><kbd>V</kbd> <kbd>D</kbd> <kbd>W</kbd></dt><dd>Select, door, window</dd>
+          <dt><kbd>M</kbd></dt><dd>Model library</dd>
+          <dt><kbd>⌘D</kbd></dt><dd>Duplicate</dd>
+          <dt><kbd>⌫</kbd></dt><dd>Delete</dd>
+          <dt><kbd>⌘Z</kbd> <kbd>⇧⌘Z</kbd></dt><dd>Undo, redo</dd>
+          <dt><kbd>Esc</kbd></dt><dd>Cancel, deselect</dd>
+          <dt><kbd>Enter</kbd></dt><dd>Play</dd>
+        </dl>
+      </section>
+    </div>
+  {:else}
+    <p>SceneScheme {__APP_VERSION__} turns iPhone LiDAR room scans into a simple, editable model for Blender. Everything runs in this browser: scans are never uploaded.</p>
+    <p>MIT licensed. <a href="https://github.com/pipebrain/scenescheme" target="_blank" rel="noopener">Source on GitHub</a>.</p>
+  {/if}
+</dialog>

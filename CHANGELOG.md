@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- **New layout, after Blender:** a top bar with menus, the five steps (*Scan › Room › Details ›
+  Furnish › Export*), undo/redo, the view switch, *Play* and *Export*; an outliner of scans,
+  rooms, doors, windows, models, features and materials on the left; properties on the right,
+  with expert settings folded under *Advanced*; a status bar. Panels that floated over the view
+  now sit in the properties column.
+- **Camera:** an axis gizmo and Blender's numpad keys (`1` / `3` / `7`, `Ctrl` for the other side,
+  `5`, `.`, `F` / `Home`), orthographic axis views that fall back to perspective when you orbit
+  away, frame selected, and smooth moves between views. The view's name shows in its corner.
+- **Focus mode** (`/`): keeps the selection solid and x-rays everything else, the scan included.
+- A *Statistics* overlay, a keyboard-shortcuts dialog (`?`) and an About box.
+
 ## 0.1.0 (alpha), 2026-12-08
 
 First public release. Everything runs in the browser; scans, photos and projects stay on your

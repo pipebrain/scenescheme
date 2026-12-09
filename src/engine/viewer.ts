@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { dot, instancedBufferAttribute, max, modelWorldMatrix, positionWorld, shapeCircle, step, uniform, vec4 } from 'three/tsl';
+import { dot, float, instancedBufferAttribute, materialColor, max, mix, modelWorldMatrix, positionWorld, shapeCircle, step, uniform, vec3, vec4 } from 'three/tsl';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildRoom, createRoomMaterials, PART, roomColors, sharedWalls, type RoomMaterials } from './roomMesh';
@@ -26,6 +26,29 @@ export type ModelStyle = 'solid' | 'ghost' | 'hidden';
 export type PlanUnderlay = 'density' | 'points' | 'both';
 /** How scans show in the 3D and play views: points, a mesh scan's own textured triangles (points for scans without), or not at all. */
 export type ScanLook = 'points' | 'mesh' | 'hidden';
+/** The 3D view's projection. */
+export type Projection = 'perspective' | 'orthographic';
+/** Views straight along an axis (Blender's numpad views): `front` looks from +Z towards −Z, `right` from +X, `top` from above. */
+export type AxisView = 'top' | 'bottom' | 'front' | 'back' | 'right' | 'left';
+const AXIS_DIRS: Record<AxisView, [number, number, number]> = {
+  // Straight up or down has no heading: a hair towards +Z keeps north (−Z) at the top, as in plan view.
+  top: [0, 1, 1e-4],
+  bottom: [0, -1, 1e-4],
+  front: [0, 0, 1],
+  back: [0, 0, -1],
+  right: [1, 0, 0],
+  left: [-1, 0, 0],
+};
+const OPPOSITE: Record<AxisView, AxisView> = { top: 'bottom', bottom: 'top', front: 'back', back: 'front', right: 'left', left: 'right' };
+/** What focus mode keeps: everything tagged with this id (see the userData tags in roomMesh, objectLayer, features). */
+export interface Focus {
+  key: 'roomId' | 'objectId' | 'featureId';
+  id: string;
+  /** Scan points inside this box (world) stay at full strength. */
+  box: THREE.Box3 | null;
+}
+/** Half the height of the orthographic 3D camera's frustum at zoom 1 (m). */
+const ORTHO_HALF = 5;
 /** Layer the scan meshes are also on, so bakeScan can draw them alone. */
 const SCAN_LAYER = 7;
 
@@ -49,6 +72,8 @@ export class Viewer {
   readonly ortho = new THREE.OrthographicCamera(-5, 5, 5, -5, 0.1, 200);
   /** The wall view's camera: orthographic, looking straight at a wall's inner face. */
   readonly wallCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 30);
+  /** The 3D view's camera when it's orthographic (it shares the orbit controls with `perspective`). */
+  readonly orthoUser = new THREE.OrthographicCamera(-ORTHO_HALF, ORTHO_HALF, ORTHO_HALF, -ORTHO_HALF, -500, 500);
   backend: 'WebGPU' | 'WebGL2' = 'WebGPU';
 
   /** Editor overlays (handles, guides); drawn on top in plan view. */
@@ -100,6 +125,20 @@ export class Viewer {
   private underlays: THREE.Mesh[] = [];
   private underlayMode: PlanUnderlay = 'density';
   private scanLook: ScanLook = 'points';
+  private projection: Projection = 'perspective';
+  /** The axis the 3D view is looking along, if it was snapped to one (orbiting away clears it). */
+  private snapped: { axis: AxisView; dir: THREE.Vector3 } | null = null;
+  /** Orthographic only because of an axis view: orbiting away goes back to perspective (Blender's auto perspective). */
+  private autoOrtho = false;
+  /** A camera move under way (axis views, framing): eased over `dur` seconds. */
+  private flight: { t: number; dur: number; t0: THREE.Vector3; t1: THREE.Vector3; d0: THREE.Vector3; turn: THREE.Quaternion; r0: number; r1: number } | null = null;
+  private focus: Focus | null = null;
+  private focusOn = uniform(0);
+  private focusMin = uniform(new THREE.Vector3());
+  private focusMax = uniform(new THREE.Vector3());
+  private focusBg = uniform(new THREE.Color(0x15171c));
+  /** What everything outside the focus is drawn with (swapped in for the render only). */
+  private ghostMat: THREE.MeshBasicNodeMaterial;
 
   onViewChange: (mode: ViewMode) => void = () => {};
 
@@ -140,6 +179,12 @@ export class Viewer {
     this.orbit.enableDamping = true;
     this.orbit.dampingFactor = 0.12;
     this.orbit.screenSpacePanning = true;
+    // Grabbing the view ends a camera move under way.
+    this.orbit.addEventListener('start', () => (this.flight = null));
+    this.orthoUser.position.set(4, 3, 5);
+
+    this.ghostMat = new THREE.MeshBasicNodeMaterial({ color: 0xb4bfd6, transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
+    this.ghostMat.opacityNode = step(positionWorld.y, this.cutY).mul(0.07);
 
     // Plan: top-down orthographic, north (-Z) up. The left button belongs to the editor.
     this.ortho.up.set(0, 0, -1);
@@ -181,7 +226,12 @@ export class Viewer {
   }
 
   get camera(): THREE.Camera {
-    return this.view === 'plan' ? this.ortho : this.view === 'wall' ? this.wallCam : this.perspective;
+    return this.view === 'plan' ? this.ortho : this.view === 'wall' ? this.wallCam : this.view === 'orbit' ? this.orbitCam : this.perspective;
+  }
+
+  /** The 3D view's camera: perspective or orthographic. */
+  private get orbitCam(): THREE.PerspectiveCamera | THREE.OrthographicCamera {
+    return this.projection === 'orthographic' ? this.orthoUser : this.perspective;
   }
 
   get viewMode(): ViewMode {
@@ -220,20 +270,22 @@ export class Viewer {
     if (!positions || positions.length === 0) return;
 
     const material = new THREE.PointsNodeMaterial({ sizeAttenuation: true, transparent: false, depthWrite: true });
-    material.sizeNode = this.pointSize;
     const pos = instancedBufferAttribute(new THREE.InstancedBufferAttribute(positions, 3)) as unknown as THREE.Node<'vec3'>;
     material.positionNode = pos;
+    // In focus mode the points outside the focus shrink, so they no longer hide it.
+    material.sizeNode = this.pointSize.mul(mix(float(0.3), float(1), this.focusKeep(modelWorldMatrix.mul(vec4(pos, 1)).xyz as unknown as THREE.Node<'vec3'>)));
     // Round splats, plus the section cut: alpha drops to 0 above cutY and alphaTest discards.
     const worldY = modelWorldMatrix.mul(vec4(pos, 1)).y;
     material.opacityNode = (shapeCircle() as unknown as THREE.Node<'float'>).mul(step(worldY, this.cutY));
     material.alphaTest = 0.5;
+    let base: THREE.Node<'vec3'>;
     if (colors && colors.length === positions.length) {
-      material.colorNode = instancedBufferAttribute(
-        new THREE.InstancedBufferAttribute(colors, 3),
-      ) as unknown as typeof material.colorNode;
+      base = instancedBufferAttribute(new THREE.InstancedBufferAttribute(colors, 3)) as unknown as THREE.Node<'vec3'>;
     } else {
       material.color = new THREE.Color(0xc8ccd4);
+      base = materialColor.rgb as unknown as THREE.Node<'vec3'>;
     }
+    material.colorNode = this.focusTint(base, modelWorldMatrix.mul(vec4(pos, 1)).xyz as unknown as THREE.Node<'vec3'>) as unknown as typeof material.colorNode;
 
     const sprite = new THREE.Sprite(material);
     sprite.count = positions.length / 3;
@@ -278,6 +330,7 @@ export class Viewer {
       // The section cut, as for the points (the wall view turns the cut off).
       (m.material as THREE.MeshBasicNodeMaterial).opacityNode = step(positionWorld.y, this.cutY);
       (m.material as THREE.MeshBasicNodeMaterial).alphaTest = 0.5;
+      (m.material as THREE.MeshBasicNodeMaterial).colorNode = this.focusTint(materialColor.rgb as unknown as THREE.Node<'vec3'>, positionWorld as unknown as THREE.Node<'vec3'>) as unknown as THREE.Node<'vec3'>;
       old?.dispose?.();
       m.castShadow = m.receiveShadow = false;
       m.frustumCulled = false;
@@ -683,6 +736,7 @@ export class Viewer {
     const h = this.renderer.domElement.clientHeight || 1;
     if (this.view === 'plan') return (this.ortho.top - this.ortho.bottom) / this.ortho.zoom / h;
     if (this.view === 'wall') return (this.wallCam.top - this.wallCam.bottom) / this.wallCam.zoom / h;
+    if (this.camera === this.orthoUser) return (this.orthoUser.top - this.orthoUser.bottom) / this.orthoUser.zoom / h;
     const cam = this.perspective;
     const d = p.clone().sub(cam.position).dot(cam.getWorldDirection(new THREE.Vector3()));
     return (2 * Math.max(d, 0.05) * Math.tan(THREE.MathUtils.degToRad(cam.fov / 2))) / h;
@@ -693,6 +747,7 @@ export class Viewer {
     const h = this.renderer.domElement.clientHeight || 1;
     if (this.view === 'plan') return (this.ortho.top - this.ortho.bottom) / this.ortho.zoom / h;
     if (this.view === 'wall') return (this.wallCam.top - this.wallCam.bottom) / this.wallCam.zoom / h;
+    if (this.camera === this.orthoUser) return (this.orthoUser.top - this.orthoUser.bottom) / this.orthoUser.zoom / h;
     const d = this.perspective.position.distanceTo(this.orbit.target);
     return (2 * d * Math.tan(THREE.MathUtils.degToRad(this.perspective.fov / 2))) / h;
   }
@@ -724,7 +779,7 @@ export class Viewer {
   }
 
   /** Frame everything: from an elevated three-quarter view, or from straight above in plan. */
-  frameAll() {
+  frameAll(animate = true) {
     if (this.view === 'wall') {
       if (this.wallFrame) this.setWallFrame(this.wallFrame);
       return;
@@ -742,13 +797,221 @@ export class Viewer {
       this.planControls.update();
       return;
     }
-    const diag = size.length();
-    this.orbit.target.copy(center);
-    this.perspective.position.copy(center).add(new THREE.Vector3(0.55, 1.1, 0.75).normalize().multiplyScalar(diag * 1.0));
-    this.perspective.near = Math.max(0.01, diag / 2000);
-    this.perspective.far = diag * 20;
-    this.perspective.updateProjectionMatrix();
+    // From a raised three-quarter view, or along the axis the view is snapped to.
+    const dir = this.snapped ? this.snapped.dir.clone() : new THREE.Vector3(0.55, 1.1, 0.75).normalize();
+    this.flyTo(center, dir, size.length(), animate);
+  }
+
+  /** Bounds of everything in the scene tagged `key` = `id` (a room, a placed object, a feature). */
+  boundsOf(key: Focus['key'], id: string): THREE.Box3 | null {
+    const box = new THREE.Box3();
+    const roots = [this.modelRoot, this.skins, this.decals, this.features, ...this.scene.children.filter((c) => c.name === 'objects')];
+    for (const root of roots)
+      root.traverse((o) => {
+        if (o.userData[key] === id) box.union(new THREE.Box3().setFromObject(o));
+      });
+    return box.isEmpty() ? null : box;
+  }
+
+  /** Bounds of one scan's points (world). */
+  scanBounds(id: string): THREE.Box3 | null {
+    const c = this.clouds.get(id);
+    const p = c?.positions;
+    if (!c || !p) return null;
+    c.group.updateMatrixWorld(true);
+    const box = new THREE.Box3();
+    const v = new THREE.Vector3();
+    for (let i = 0; i < p.length; i += 21) box.expandByPoint(v.set(p[i], p[i + 1], p[i + 2]).applyMatrix4(c.group.matrixWorld));
+    return box.isEmpty() ? null : box;
+  }
+
+  /** Fill the view with `box`, looking from where the view looks now (Blender's View Selected). */
+  frameBox(box: THREE.Box3) {
+    if (box.isEmpty()) return;
+    const center = box.getCenter(new THREE.Vector3());
+    const size = box.getSize(new THREE.Vector3());
+    if (this.view === 'plan') {
+      this.planControls.target.set(center.x, 0, center.z);
+      this.ortho.position.set(center.x, 50, center.z);
+      const aspect = (this.ortho.right - this.ortho.left) / (this.ortho.top - this.ortho.bottom);
+      const half = this.ortho.top;
+      this.ortho.zoom = Math.min((2 * half) / (size.z * 1.4 + 0.6), (2 * half * aspect) / (size.x * 1.4 + 0.6));
+      this.ortho.updateProjectionMatrix();
+      this.planControls.update();
+      return;
+    }
+    if (this.view !== 'orbit') return;
+    const r = Math.max(0.2, size.length() / 2);
+    const tanV = Math.tan(THREE.MathUtils.degToRad(this.perspective.fov / 2));
+    const tanFit = Math.min(tanV, tanV * this.perspective.aspect);
+    const d = (r / Math.sin(Math.atan(tanFit))) * 1.08;
+    const dir = this.orbitCam.position.clone().sub(this.orbit.target).normalize();
+    this.flyTo(center, dir, d);
+  }
+
+  // ------------------------------------------------------------ projection
+
+  get viewProjection(): Projection {
+    return this.projection;
+  }
+
+  /** The 3D view's name, as Blender puts it: "User perspective", "Top orthographic"… */
+  get viewName(): string {
+    const axis = this.snapped?.axis;
+    const name = axis ? axis[0].toUpperCase() + axis.slice(1) : 'User';
+    return `${name} ${this.projection}`;
+  }
+
+  /** How far the 3D view is from what it orbits (for orthographic, the distance that would show as much). */
+  private viewDistance(): number {
+    if (this.projection === 'perspective') return this.perspective.position.distanceTo(this.orbit.target);
+    return ORTHO_HALF / (this.orthoUser.zoom * Math.tan(THREE.MathUtils.degToRad(this.perspective.fov / 2)));
+  }
+
+  /** Put the 3D view's camera `d` metres from `target` along `dir` (unit, target → camera). */
+  private placeOrbitCam(target: THREE.Vector3, dir: THREE.Vector3, d: number) {
+    const p = this.perspective;
+    p.position.copy(target).addScaledVector(dir, d);
+    p.near = Math.max(0.01, d / 2000);
+    p.far = Math.max(100, d * 20);
+    p.updateProjectionMatrix();
+    const o = this.orthoUser;
+    o.position.copy(target).addScaledVector(dir, d);
+    o.zoom = ORTHO_HALF / (d * Math.tan(THREE.MathUtils.degToRad(p.fov / 2)));
+    o.updateProjectionMatrix();
+    this.orbit.target.copy(target);
+  }
+
+  /** Switch the 3D view between perspective and orthographic, keeping what it shows. */
+  setProjection(p: Projection) {
+    this.autoOrtho = false;
+    if (p === this.projection) return;
+    const t = this.orbit.target.clone();
+    const dir = this.orbitCam.position.clone().sub(t).normalize();
+    const d = this.viewDistance();
+    this.projection = p;
+    this.placeOrbitCam(t, dir, d);
+    this.orbit.object = this.orbitCam;
     this.orbit.update();
+  }
+
+  /** Back to the raised three-quarter perspective view of everything. */
+  resetView() {
+    if (this.view === 'play') return;
+    if (this.view !== 'orbit') this.setView('orbit');
+    this.snapped = null;
+    this.setProjection('perspective');
+    this.frameAll();
+  }
+
+  /** Look straight along an axis, orthographic (asking for the view it's already in turns it round, as in Blender). */
+  viewAxis(axis: AxisView) {
+    if (this.view === 'play') return;
+    if (this.view !== 'orbit') this.setView('orbit');
+    else if (this.snapped?.axis === axis && !this.flight) axis = OPPOSITE[axis];
+    const dir = new THREE.Vector3(...AXIS_DIRS[axis]).normalize();
+    if (this.projection === 'perspective') {
+      this.setProjection('orthographic');
+      this.autoOrtho = true;
+    }
+    this.snapped = { axis, dir };
+    this.flyTo(this.orbit.target.clone(), dir, this.viewDistance());
+  }
+
+  /** Move the 3D view's camera to look at `target` from `dir` (unit), `d` metres away: eased unless `animate` is false. */
+  private flyTo(target: THREE.Vector3, dir: THREE.Vector3, d: number, animate = true) {
+    if (this.view !== 'orbit' || !animate) {
+      this.flight = null;
+      this.placeOrbitCam(target, dir, d);
+      this.orbitCam.lookAt(target);
+      this.orbit.update();
+      return;
+    }
+    const from = this.orbitCam.position.clone().sub(this.orbit.target);
+    const d0 = from.clone().normalize();
+    this.flight = {
+      t: 0,
+      dur: 0.28,
+      t0: this.orbit.target.clone(),
+      t1: target.clone(),
+      d0,
+      turn: new THREE.Quaternion().setFromUnitVectors(d0, dir.clone().normalize()),
+      r0: Math.max(1e-3, this.viewDistance()),
+      r1: Math.max(1e-3, d),
+    };
+  }
+
+  private stepFlight() {
+    const f = this.flight;
+    if (!f) return;
+    f.t += this.dt;
+    const s = Math.min(1, f.t / f.dur);
+    const e = s < 0.5 ? 4 * s * s * s : 1 - Math.pow(-2 * s + 2, 3) / 2;
+    const target = f.t0.clone().lerp(f.t1, e);
+    const dir = f.d0.clone().applyQuaternion(new THREE.Quaternion().slerp(f.turn, e));
+    const d = Math.exp(Math.log(f.r0) + (Math.log(f.r1) - Math.log(f.r0)) * e);
+    this.placeOrbitCam(target, dir, d);
+    if (s >= 1) this.flight = null;
+  }
+
+  /** Orbiting away from an axis view leaves it (and its automatic orthographic). */
+  private checkSnap() {
+    if (!this.snapped || this.flight) return;
+    const dir = this.orbitCam.position.clone().sub(this.orbit.target).normalize();
+    if (dir.angleTo(this.snapped.dir) < THREE.MathUtils.degToRad(0.5)) return;
+    this.snapped = null;
+    if (this.autoOrtho) this.setProjection('perspective');
+  }
+
+  // ----------------------------------------------------------------- focus
+
+  /** Keep only what `f` names at full strength and x-ray the rest; null shows everything. */
+  setFocus(f: Focus | null) {
+    this.focus = f;
+    this.focusOn.value = f ? 1 : 0;
+    if (f?.box) {
+      const b = f.box.clone().expandByScalar(0.12);
+      this.focusMin.value.copy(b.min);
+      this.focusMax.value.copy(b.max);
+    } else {
+      // No box: nothing of the scan is inside.
+      this.focusMin.value.set(1, 1, 1);
+      this.focusMax.value.set(-1, -1, -1);
+    }
+  }
+
+  /** 1 for scan inside the focus box (or with focus off), 0 outside it. */
+  private focusKeep(world: THREE.Node<'vec3'>) {
+    const lo = step(this.focusMin as unknown as THREE.Node<'vec3'>, world);
+    const hi = step(world, this.focusMax as unknown as THREE.Node<'vec3'>);
+    const inside = lo.x.mul(lo.y).mul(lo.z).mul(hi.x).mul(hi.y).mul(hi.z);
+    return float(1).sub(this.focusOn.mul(float(1).sub(inside)));
+  }
+
+  /** A scan colour, faded towards the background outside the focus box while focus is on. */
+  private focusTint(base: THREE.Node<'vec3'>, world: THREE.Node<'vec3'>) {
+    return mix(vec3(this.focusBg as unknown as THREE.Node<'vec3'>), base, mix(float(0.18), float(1), this.focusKeep(world)));
+  }
+
+  /** The meshes focus mode x-rays this frame. */
+  private fadedMeshes(): THREE.Mesh[] {
+    const f = this.focus;
+    if (!f || this.view === 'play' || this.view === 'plan') return [];
+    const out: THREE.Mesh[] = [];
+    const roots = [this.modelRoot, this.skins, this.decals, this.features, ...this.scene.children.filter((c) => c.name === 'objects')];
+    const keep = (o: THREE.Object3D | null): boolean => {
+      for (; o; o = o.parent) {
+        if (o.userData[f.key] === f.id) return true;
+        if (o.userData.roomId || o.userData.objectId || o.userData.featureId) return false;
+      }
+      return false;
+    };
+    for (const root of roots)
+      root.traverseVisible((o) => {
+        const m = o as THREE.Mesh;
+        if (m.isMesh && !keep(m)) out.push(m);
+      });
+    return out;
   }
 
   /** Pause camera controls (e.g. while a gizmo is being dragged). */
@@ -853,6 +1116,9 @@ export class Viewer {
   setView(mode: ViewMode) {
     if (mode === this.view) return;
     const prev = this.view;
+    this.flight = null;
+    // Play looks through the perspective camera.
+    if (mode === 'play' && this.projection === 'orthographic') this.setProjection('perspective');
     if (prev === 'play') {
       // Orbit around a point a little ahead of where we were looking.
       const ahead = new THREE.Vector3(0, 0, -2).applyQuaternion(this.perspective.quaternion).add(this.perspective.position);
@@ -882,7 +1148,7 @@ export class Viewer {
 
   /** Where the 3D view is looking, and the heading it looks along (radians, three.js yaw). */
   lookTarget(): { x: number; z: number; yaw: number } {
-    const dir = this.perspective.getWorldDirection(new THREE.Vector3());
+    const dir = this.orbitCam.getWorldDirection(new THREE.Vector3());
     return { x: this.orbit.target.x, z: this.orbit.target.z, yaw: Math.atan2(-dir.x, -dir.z) };
   }
 
@@ -894,10 +1160,23 @@ export class Viewer {
     } else if (this.view === 'wall') {
       this.wallControls.update();
     } else if (this.view === 'orbit') {
+      this.stepFlight();
       this.orbit.update();
+      this.checkSnap();
     }
     for (const fn of this.frameCallbacks) fn();
-    this.renderer.render(this.scene, this.camera);
+    // Focus mode: everything but the focus is drawn with the x-ray material, for this render only.
+    const faded = this.fadedMeshes();
+    const saved = faded.map((m) => [m.material, m.castShadow] as const);
+    for (const m of faded) {
+      m.material = this.ghostMat;
+      m.castShadow = false;
+    }
+    try {
+      this.renderer.render(this.scene, this.camera);
+    } finally {
+      faded.forEach((m, i) => ([m.material, m.castShadow] = saved[i]));
+    }
   }
 
   private resize() {
@@ -912,6 +1191,9 @@ export class Viewer {
     this.ortho.top = half;
     this.ortho.bottom = -half;
     this.ortho.updateProjectionMatrix();
+    this.orthoUser.left = (-ORTHO_HALF * w) / h;
+    this.orthoUser.right = (ORTHO_HALF * w) / h;
+    this.orthoUser.updateProjectionMatrix();
     this.wallCam.left = -w / h;
     this.wallCam.right = w / h;
     this.wallCam.top = 1;
