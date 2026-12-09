@@ -1,5 +1,6 @@
 <script lang="ts">
   import { store } from '../model/store.svelte';
+  import { skySurfaceCount } from '../engine/sky';
   import { downloadFile } from '../model/persist';
   import { DEFAULT_EXPORT, exportProject, type ExportFormat, type ExportOptions, type ExportResult } from '../export/exporter';
   import type { SkinPart } from '../engine/scanSkin';
@@ -13,6 +14,7 @@
   }
   let { getScan, hasScan, getSkins }: Props = $props();
   const textured = $derived(store.project.rooms.filter((r) => r.scanTexture).length);
+  const skySurfaces = $derived(skySurfaceCount(store.project));
   const withMaterials = $derived(store.project.rooms.filter((r) => r.materials && [r.materials.floor, r.materials.ceiling, r.materials.walls, ...Object.values(r.materials.wall ?? {})].some(Boolean)).length);
 
   let opts = $state<ExportOptions>({ ...DEFAULT_EXPORT });
@@ -64,6 +66,11 @@
   <label class="check" title={hasScan ? 'At the current voxel size' : 'No scan loaded'}>
     <input type="checkbox" bind:checked={opts.scan} disabled={!hasScan} /> Scan as point cloud
   </label>
+  {#if skySurfaces}
+    <label class="check" title={opts.format === 'obj' ? 'OBJ has no materials: sky surfaces need glTF' : 'Sky surfaces as unlit pictures of the sky, as seen from the middle of their room'}>
+      <input type="checkbox" bind:checked={opts.sky} disabled={opts.format === 'obj'} /> Sky surfaces ({skySurfaces})
+    </label>
+  {/if}
   {#if store.project.features.length}
     <label class="check" title="Fireplaces, pictures, tabletops: each its own object (their pictures need glTF)">
       <input type="checkbox" bind:checked={opts.features} /> Features ({store.project.features.length})
@@ -106,7 +113,7 @@
   {:else if last}
     <dl>
       <dt>File</dt><dd title={lastName}>{lastName}</dd>
-      <dt>Contents</dt><dd>{last.rooms} room{last.rooms === 1 ? '' : 's'} · {last.openings} opening{last.openings === 1 ? '' : 's'} · {last.objects} model{last.objects === 1 ? '' : 's'}{last.portals ? ` · ${last.portals} connection${last.portals === 1 ? '' : 's'}` : ''}{last.photos ? ` · ${last.photos} photo${last.photos === 1 ? '' : 's'}` : ''}{last.scanTextures ? ` · ${last.scanTextures} scan-textured surface${last.scanTextures === 1 ? '' : 's'}` : ''}{last.materials ? ` · ${last.materials} surface${last.materials === 1 ? '' : 's'} with materials` : ''}{last.features ? ` · ${last.features} feature${last.features === 1 ? '' : 's'}` : ''}</dd>
+      <dt>Contents</dt><dd>{last.rooms} room{last.rooms === 1 ? '' : 's'} · {last.openings} opening{last.openings === 1 ? '' : 's'} · {last.objects} model{last.objects === 1 ? '' : 's'}{last.portals ? ` · ${last.portals} connection${last.portals === 1 ? '' : 's'}` : ''}{last.photos ? ` · ${last.photos} photo${last.photos === 1 ? '' : 's'}` : ''}{last.scanTextures ? ` · ${last.scanTextures} scan-textured surface${last.scanTextures === 1 ? '' : 's'}` : ''}{last.materials ? ` · ${last.materials} surface${last.materials === 1 ? '' : 's'} with materials` : ''}{last.features ? ` · ${last.features} feature${last.features === 1 ? '' : 's'}` : ''}{last.sky ? ` · ${last.sky} sky surface${last.sky === 1 ? '' : 's'}` : ''}</dd>
       <dt>Geometry</dt><dd>{last.triangles.toLocaleString()} triangles{last.points ? ` · ${last.points.toLocaleString()} points` : ''}</dd>
       <dt>Size</dt><dd>{size(last.bytes)}</dd>
     </dl>

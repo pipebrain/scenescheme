@@ -1,4 +1,4 @@
-import { emptyProject, type Feature, type Opening, type PlacedObject, type Portal, type Project, type Room, type RoomMaterials, type ScanRef, type SurfaceMaterial, type TileMaterial, type WallImage } from './types';
+import { emptyProject, type Feature, type Opening, type PlacedObject, type Portal, type Project, type Room, type RoomMaterials, type ScanRef, type Sky, type SurfaceMaterial, type TileMaterial, type WallImage } from './types';
 
 /** What is selected: a room, an opening in a room, a placed object, or a feature. */
 export type Selection =
@@ -270,6 +270,15 @@ class Store {
 
   updateMaterial(id: string, fn: (m: TileMaterial) => TileMaterial) {
     this.set({ ...this.project, materials: this.project.materials.map((m) => (m.id === id ? fn(m) : m)) });
+  }
+
+  /** Change the sky (undefined fields are left out); `null` removes it. Sky surfaces keep their mark. */
+  setSky(patch: Partial<Sky> | null) {
+    const { sky: _, ...rest } = this.project;
+    if (patch === null) return this.set(rest);
+    const next: Sky = { rotation: 0, exposure: 1, ...this.project.sky, ...patch };
+    for (const k of Object.keys(next) as (keyof Sky)[]) if (next[k] === undefined) delete next[k];
+    this.set({ ...rest, sky: next });
   }
 
   /** Remove a material and take it off every surface that has it. */

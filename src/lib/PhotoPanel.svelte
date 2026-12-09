@@ -5,7 +5,7 @@
   import { importImage, imageBitmap } from '../model/images';
   import { FULL_PINS, isConvex } from '../model/homography';
   import { edge, fmtLen } from '../model/geometry';
-  import { newId, type WallImage, type WallRect } from '../model/types';
+  import { newId, SKY_MATERIAL, type WallImage, type WallRect } from '../model/types';
   import type { Editor } from '../editor/editor';
   import PinEditor from './PinEditor.svelte';
   import SurfaceMaterialRow from './SurfaceMaterialRow.svelte';
@@ -107,7 +107,7 @@
 
   // The wall's own tiling material (overriding the room's walls).
   const wallMat = $derived(room?.materials?.wall?.[wall.wall]);
-  const roomWalls = $derived(store.material(room?.materials?.walls?.materialId)?.name ?? '');
+  const roomWalls = $derived(room?.materials?.walls?.materialId === SKY_MATERIAL ? 'Sky' : (store.material(room?.materials?.walls?.materialId)?.name ?? ''));
 
   function slider(key: 'opacity' | 'levelling', value: number, done: boolean) {
     if (!sel) return;
@@ -123,7 +123,7 @@
     <button class="close" onclick={onClose} title="Close">✕</button>
   </header>
 
-  {#if room && (store.project.materials.length || wallMat !== undefined)}
+  {#if room && (store.project.materials.length || store.project.sky || wallMat !== undefined)}
     <SurfaceMaterialRow label="Material" value={wallMat} inherit={roomWalls} onchange={(v) => store.setSurfaceMaterial(room!.id, wall.wall, v)} />
   {/if}
 

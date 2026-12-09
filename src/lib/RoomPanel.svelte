@@ -169,7 +169,7 @@
     </div>
     <div class="mats">
       <span>Materials</span>
-      {#if store.project.materials.length || room.materials}
+      {#if store.project.materials.length || store.project.sky || room.materials}
         <SurfaceMaterialRow label="Floor" value={room.materials?.floor} onchange={(v) => store.setSurfaceMaterial(room!.id, 'floor', v)} />
         <SurfaceMaterialRow label="Walls" value={room.materials?.walls} onchange={(v) => store.setSurfaceMaterial(room!.id, 'walls', v)} />
         <SurfaceMaterialRow label="Ceiling" value={room.materials?.ceiling} onchange={(v) => store.setSurfaceMaterial(room!.id, 'ceiling', v)} />

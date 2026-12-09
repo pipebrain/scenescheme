@@ -1,7 +1,7 @@
 <script lang="ts">
   // Which tiling material a surface has, and how it's laid (turn, shift).
   import { store } from '../model/store.svelte';
-  import type { SurfaceMaterial } from '../model/types';
+  import { SKY_MATERIAL, type SurfaceMaterial } from '../model/types';
 
   interface Props {
     label: string;
@@ -34,7 +34,7 @@
 <div class="smr">
   <label class="pick">
     <span>{label}</span>
-    <select value={choice} onchange={(e) => pick(e.currentTarget.value)} disabled={!store.project.materials.length && !value}>
+    <select value={choice} onchange={(e) => pick(e.currentTarget.value)} disabled={!store.project.materials.length && !store.project.sky && !value}>
       {#if inherit !== undefined}
         <option value="">Same as walls{inherit ? ` (${inherit})` : ' (none)'}</option>
         <option value={NONE}>None</option>
@@ -44,9 +44,12 @@
       {#each store.project.materials as m (m.id)}
         <option value={m.id}>{m.name}</option>
       {/each}
+      {#if store.project.sky || value?.materialId === SKY_MATERIAL}
+        <option value={SKY_MATERIAL}>Sky{store.project.sky ? '' : ' (no sky yet)'}</option>
+      {/if}
     </select>
   </label>
-  {#if value}
+  {#if value && value.materialId !== SKY_MATERIAL}
     <div class="lay">
       <label title="Turn the pattern (degrees, anticlockwise)">
         <span>Turn</span>

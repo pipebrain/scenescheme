@@ -4,7 +4,7 @@
 import { LEGACY_SCAN_ID, storedSizes } from './persist';
 import type { Project } from './types';
 
-export type StorageKind = 'scans' | 'photos' | 'materials' | 'pictures' | 'relief' | 'models' | 'project' | 'history' | 'unused';
+export type StorageKind = 'scans' | 'photos' | 'materials' | 'pictures' | 'relief' | 'sky' | 'models' | 'project' | 'history' | 'unused';
 
 export interface StorageReport {
   total: number;
@@ -22,6 +22,7 @@ export const KIND_LABELS: Record<StorageKind, string> = {
   materials: 'Material photos',
   pictures: 'Feature pictures',
   relief: 'Relief maps',
+  sky: 'Sky panorama',
   models: 'Your models',
   project: 'Project',
   history: 'Only in undo history',
@@ -42,7 +43,9 @@ export async function measureStorage(versions: Project[]): Promise<StorageReport
     if (f.image) mark(f.image.imageId, 'pictures');
     if (f.relief) mark(f.relief.heightId, 'relief');
   }
+  if (project.sky?.imageId) mark(project.sky.imageId, 'sky');
   for (const p of versions.slice(1)) {
+    if (p.sky?.imageId) mark(p.sky.imageId, 'history');
     for (const w of p.wallImages) mark(w.imageId, 'history');
     for (const m of p.materials) mark(m.imageId, 'history');
     for (const f of p.features) {
@@ -74,7 +77,7 @@ export async function measureStorage(versions: Project[]): Promise<StorageReport
     sums.set(kind, s);
     total += bytes;
   }
-  const order: StorageKind[] = ['scans', 'photos', 'materials', 'pictures', 'relief', 'models', 'project', 'history', 'unused'];
+  const order: StorageKind[] = ['scans', 'photos', 'materials', 'pictures', 'relief', 'sky', 'models', 'project', 'history', 'unused'];
   return { total, kinds: order.filter((k) => sums.has(k)).map((k) => ({ kind: k, ...sums.get(k)! })), unusedKeys, unusedImages };
 }
 

@@ -11,6 +11,8 @@
   import { WallPhotoLayer } from './engine/wallPhotos';
   import { captureSurface, ScanSkinLayer } from './engine/scanSkin';
   import { centredPins, TileLayer } from './engine/tiles';
+  import { SkyLayer, withoutSkyRoom } from './engine/sky';
+  import SkyPanel from './lib/SkyPanel.svelte';
   import MaterialPanel from './lib/MaterialPanel.svelte';
   import MaterialsList from './lib/MaterialsList.svelte';
   import FeaturesList from './lib/FeaturesList.svelte';
@@ -53,6 +55,7 @@
   let photos = $state.raw<WallPhotoLayer | null>(null);
   let skins = $state.raw<ScanSkinLayer | null>(null);
   let tiles = $state.raw<TileLayer | null>(null);
+  let sky = $state.raw<SkyLayer | null>(null);
   let featureLayer = $state.raw<FeatureLayer | null>(null);
   /** A rectangle is being drawn on a wall for a new feature. */
   let drawingFeature = $state(false);
@@ -193,6 +196,7 @@
         };
         skins = sk;
         tiles = new TileLayer(v);
+        sky = new SkyLayer(v);
         const fl = new FeatureLayer(v, ph);
         fl.onMissing = (f) => (status = `The picture of ${f.name} isn't in this browser's storage: open the .scan2scene file that has it.`);
         ed.features = fl;
@@ -664,7 +668,8 @@
       // Rapier (~2 MB of WASM) only loads the first time play starts.
       const { PlaySession } = await import('./play/session');
       if (view !== 'play') throw new Error('cancelled');
-      const s = await PlaySession.start(viewer, objects, store.project, assets);
+      // The sky room is scenery, not somewhere to walk: play builds the world without it.
+      const s = await PlaySession.start(viewer, objects, withoutSkyRoom(store.project), assets);
       s.onState = (st) => (playState = st);
       s.onKey = (code) => {
         if (code === 'KeyV') toggleRecording();
@@ -774,6 +779,9 @@
     void p.rooms;
     void p.materials;
     tiles?.sync(p);
+    void p.sky;
+    void p.objects;
+    sky?.sync(p);
     if (materialOpen && !p.materials.some((m) => m.id === materialOpen)) materialOpen = null;
   });
   $effect(() => {
@@ -1460,6 +1468,7 @@
         onCapture={captureMaterial}
         onError={(msg) => (error = msg)}
       />
+      <SkyPanel onError={(msg) => (error = msg)} />
       <FeaturesList
         drawing={drawingFeature}
         onAddWall={addWallFeature}

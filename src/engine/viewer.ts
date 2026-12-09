@@ -5,6 +5,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildRoom, createRoomMaterials, PART, roomColors, sharedWalls, type RoomMaterials } from './roomMesh';
 import type { Alignment, Room, Vec2 } from '../model/types';
 import type { WallMapResult } from './scan';
+import type { SkyHooks } from './sky';
 
 /** 'play': the camera belongs to the play session (see play/session.ts). 'wall': face-on to one wall. */
 export type ViewMode = 'orbit' | 'plan' | 'wall' | 'play';
@@ -135,6 +136,9 @@ export class Viewer {
   private snapped: { axis: AxisView; dir: THREE.Vector3 } | null = null;
   /** Orthographic only because of an axis view: orbiting away goes back to perspective (Blender's auto perspective). */
   private autoOrtho = false;
+  /** The sky in play (see sky.ts). */
+  private sky: SkyHooks | null = null;
+  private skyCam = new THREE.PerspectiveCamera();
   /** The 3D view as it was when play started, to go back to when play is stopped with Esc. */
   private prePlay: { projection: Projection; snapped: { axis: AxisView; dir: THREE.Vector3 } | null; autoOrtho: boolean; target: THREE.Vector3; dir: THREE.Vector3; d: number } | null = null;
   /** A camera move under way (axis views, framing): eased over `dur` seconds. */
@@ -258,6 +262,7 @@ export class Viewer {
     if (!c) {
       c = { group: new THREE.Group(), points: null, positions: null, mesh: null };
       c.group.name = `scan ${id}`;
+      c.group.userData.scanId = id; // the sky room's scan is drawn with it
       this.cloudRoot.add(c.group);
       this.clouds.set(id, c);
     }
@@ -1034,6 +1039,91 @@ export class Viewer {
     return out;
   }
 
+  /** The sky to draw in play: its background, the sky surfaces, and the sky room if there is one. */
+  setSky(s: SkyHooks | null) {
+    this.sky = s;
+  }
+
+  /**
+   * Draw play's frame with the sky. Without a sky room: the dome behind
+   * everything. With one: the sky room alone from the sky camera (its own sky
+   * surfaces and the dome showing the panorama), then the world over it with
+   * the sky room hidden and sky surfaces writing depth only.
+   */
+  private renderPlay(cam: THREE.Camera) {
+    const sky = this.sky!;
+    const r = this.renderer;
+    sky.dome.visible = true;
+    // The editor's floor grid would cut across the sky's horizon.
+    const grid = this.grid.visible;
+    this.grid.visible = false;
+    if (!sky.room) {
+      sky.dome.position.copy(cam.position);
+      try {
+        r.render(this.scene, cam);
+      } finally {
+        sky.dome.visible = false;
+        this.grid.visible = grid;
+      }
+      return;
+    }
+    const roots = new Set<THREE.Object3D>([this.cloudRoot, this.modelRoot, this.skins, this.decals, this.features, ...this.scene.children.filter((c) => c.name === 'objects')]);
+    const hidden: THREE.Object3D[] = [];
+    const hide = (o: THREE.Object3D) => {
+      if (o.visible) {
+        o.visible = false;
+        hidden.push(o);
+      }
+    };
+    const restore = () => {
+      for (const o of hidden) o.visible = true;
+      hidden.length = 0;
+    };
+    // Rooms are drawn as one group per room under modelRoot; anything else is grouped under a root.
+    const tops = () => [...roots].flatMap((root) => root.children);
+    const p = this.perspective, sc = this.skyCam, k = sky.room.scale;
+    sc.fov = p.fov;
+    sc.aspect = p.aspect;
+    sc.near = 0.01;
+    sc.far = 500;
+    sc.updateProjectionMatrix();
+    sc.position.copy(cam.position).divideScalar(k).add(sky.room.origin);
+    sc.quaternion.copy(cam.quaternion);
+    sc.updateMatrixWorld();
+    const background = this.scene.background;
+    const autoClear = r.autoClear;
+    const saved = sky.surfaces.map((m) => [m.material, m.renderOrder] as const);
+    try {
+      // The sky room, alone.
+      for (const c of this.scene.children) if (!roots.has(c) && c !== sky.dome && !(c as THREE.Light).isLight && c !== this.sun.target) hide(c);
+      for (const c of tops()) if (!sky.room.has(c)) hide(c);
+      sky.dome.position.copy(sc.position);
+      r.render(this.scene, sc);
+      restore();
+      // The world over it.
+      sky.dome.visible = false;
+      for (const c of tops()) if (sky.room.has(c)) hide(c);
+      const inSkyRoom = (m: THREE.Object3D) => sky.room!.has(m);
+      // Depth only, and first: a hole has to be in the depth buffer before the wall behind it is drawn.
+      sky.surfaces.forEach((m) => {
+        if (inSkyRoom(m)) return;
+        m.material = sky.hole;
+        m.renderOrder = -900;
+      });
+      this.scene.background = null;
+      r.autoClear = false;
+      r.clearDepth();
+      r.render(this.scene, cam);
+    } finally {
+      restore();
+      sky.dome.visible = false;
+      sky.surfaces.forEach((m, i) => ([m.material, m.renderOrder] = saved[i]));
+      this.scene.background = background;
+      r.autoClear = autoClear;
+      this.grid.visible = grid;
+    }
+  }
+
   /** Pause camera controls (e.g. while a gizmo is being dragged). */
   suspendControls(on: boolean) {
     this.orbit.enabled = !on && this.view === 'orbit';
@@ -1212,7 +1302,8 @@ export class Viewer {
       m.castShadow = false;
     }
     try {
-      this.renderer.render(this.scene, this.camera);
+      if (this.view === 'play' && this.sky) this.renderPlay(this.camera);
+      else this.renderer.render(this.scene, this.camera);
     } finally {
       faded.forEach((m, i) => ([m.material, m.castShadow] = saved[i]));
     }

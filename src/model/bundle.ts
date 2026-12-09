@@ -22,6 +22,7 @@ export async function saveBundle(p: Project): Promise<SavedProject> {
   for (const m of p.materials ?? []) if (!images.has(m.imageId)) images.set(m.imageId, m.name);
   for (const f of p.features ?? []) if (f.image && !images.has(f.image.imageId)) images.set(f.image.imageId, f.name);
   for (const f of p.features ?? []) if (f.relief && !images.has(f.relief.heightId)) images.set(f.relief.heightId, `${f.name} (relief)`);
+  if (p.sky?.imageId && !images.has(p.sky.imageId)) images.set(p.sky.imageId, p.sky.name || 'Sky');
   if (!images.size) {
     return { blob: new Blob([json], { type: 'application/json' }), fileName: `${safe}.scan2scene.json`, missing: [] };
   }

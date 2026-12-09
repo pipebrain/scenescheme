@@ -12,6 +12,12 @@
   away, frame selected, and smooth moves between views. The view's name shows in its corner.
 - **Focus mode** (`/`): keeps the selection solid and x-rays everything else, the scan included.
 - A *Statistics* overlay, a keyboard-shortcuts dialog (`?`) and an About box.
+- **Sky:** a panorama (or a plain painted sky) around the scene. Walls, floors and ceilings with
+  the *Sky* material show it like a window onto the far distance, and play shows it outside the
+  windows. Exported as unlit surfaces with the sky baked from the middle of each room.
+- **Sky room (3D sky):** a room built at small scale as the view outside, drawn behind
+  everything in play from a camera at your position ÷ its scale, so it moves a little as you
+  walk. Its own sky surfaces show the panorama (one level only).
 - Fixed: scan points vanished in orthographic views (the 3D view's axis views and the plan
   view's *Trace over: points*).
 - Stopping play with `Esc` goes back to the view you had before, orthographic included; `Enter`

@@ -70,7 +70,7 @@ squared to its walls with the floor at y = 0; dollhouse section cut; orbit view.
   contents or the same name. The project keeps each scan's size and a hash, so picking a
   different file asks first
 - *Stored here* (bottom of the outliner): what this browser keeps for the project, by kind (scans, wall
-  photos, material photos, feature pictures, relief maps, your models), and what nothing uses any
+  photos, material photos, feature pictures, relief maps, the sky panorama, your models), and what nothing uses any
   more (images and scans left by removed photos, features or materials, or by a project opened
   over this one): *Free* deletes those, never anything the project or its undo history uses. If
   the browser may clear the site's storage when the disk runs low, it says so, and *Keep it* asks
@@ -253,6 +253,27 @@ Not yet: picking things up and carrying them, stairs between floors, see-through
 - Export (glTF): a mesh per surface (`Room 1 Floor Oak`) just in front of it, with a repeating
   JPEG tile (up to 2048 px) and UVs counted in tiles, so Blender, Godot and Unity lay it at the
   same size and direction. `extras` hold the tile size, turn and shift
+
+**Sky:**
+
+- *Sky* in the *Details* step: *Panorama…* (an equirectangular photo, twice as wide as high: JPEG,
+  PNG or WebP) or *Plain sky* (a painted blue sky over a grey-green ground). *Turn* and
+  *Brightness*; *Save…* gets the panorama back out, e.g. for Blender's World background
+- Give any wall, floor or ceiling the *Sky* material (in the room's properties, or one wall in the
+  wall view's panel): it shows the sky in the direction you look through it, like a window onto
+  the far distance. Play shows the sky outside the windows and doorways too, and the two line up
+- *Sky room* (a 3D sky, under *Advanced* in the Sky panel): build the view outside as a room of
+  its own at small scale (hills, a street, trees, a scan of the garden) and pick it. In play it's
+  drawn behind everything at *Scale* (1 : 16 unless you change it), from a camera at your position
+  ÷ the scale, so it moves a little as you walk; sky surfaces, windows and open doorways show it.
+  *Ground height* sets where the world's floor is in it. The sky room's own sky surfaces show the
+  panorama: a sky room never shows another one. It's left out of play's physics, so it's
+  scenery, not somewhere to walk; in the editor it's an ordinary room you edit like any other
+- Export (glTF): each sky surface is its own unlit mesh (`Room 1 Wall 2 Sky`) with the sky baked
+  as seen from the middle of its room at eye height, since nothing outside the app looks it up
+  by viewing direction. The root's `extras.sky` holds the panorama's name, turn and brightness;
+  the sky room carries `extras.skyRoom` (`scale`, `groundHeight`). The panorama goes into saved
+  `.scan2scene` files
 
 **Feature planes** (a fireplace, a framed picture, a mirror, a tabletop, a TV):
 

@@ -56,6 +56,36 @@ export interface RoomMaterials {
   wall?: Record<number, SurfaceMaterial | null>;
 }
 
+/** `SurfaceMaterial.materialId` for a sky surface: it shows the project's sky instead of a tile. */
+export const SKY_MATERIAL = 'sky';
+
+/**
+ * The project's sky. Surfaces with the Sky material show it, like a window onto
+ * something very far away, and play mode shows it outside the windows.
+ *
+ * 2D: an equirectangular panorama (2:1), looked up by the direction you look in.
+ * 3D: a sky room, a room of the project built at 1/`scale` (a miniature of the
+ * view outside). In play it's drawn from a camera at your position ÷ `scale`,
+ * behind everything; sky surfaces and windows show it. Its own sky surfaces
+ * show the panorama: a sky room never shows another sky room.
+ */
+export interface Sky {
+  /** The panorama's key in browser storage (2:1 JPEG); unset: a plain painted sky. */
+  imageId?: string;
+  /** Its name, for lists and the bundle. */
+  name?: string;
+  /** Turn of the panorama about the vertical (degrees, anticlockwise from above). */
+  rotation: number;
+  /** Brightness (1: as the photo). */
+  exposure: number;
+  /** The sky room (3D sky). */
+  roomId?: string;
+  /** A metre in the sky room stands for `scale` metres outside (e.g. 16). */
+  scale?: number;
+  /** Where the world's floor is in the sky room, above its floor (m, sky-room units). */
+  height?: number;
+}
+
 /** A tiling material on one surface, and how it's laid. */
 export interface SurfaceMaterial {
   materialId: string;
@@ -281,6 +311,8 @@ export interface Project {
   materials: TileMaterial[];
   /** Feature planes (left out by older versions). */
   features: Feature[];
+  /** The sky (panorama and / or sky room), if the project has one. */
+  sky?: Sky;
 }
 
 export const emptyProject = (): Project => ({

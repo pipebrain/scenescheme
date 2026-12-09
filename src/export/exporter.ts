@@ -20,6 +20,7 @@ import { bakeWallImage, decalGeometry, photoOpenings, photoValid, wallRect } fro
 import { imageBitmap } from '../model/images';
 import { SKIN_PX_PER_M, type SkinPart } from '../engine/scanSkin';
 import { bakeTile, roomTileParts, TILE_EXPORT_MAX_PX, type TilePart } from '../engine/tiles';
+import { bakeSkyParts, roomSkyParts, SKY_SCALE, skyRoom, type SkyPart } from '../engine/sky';
 
 export type ExportFormat = 'glb' | 'gltf' | 'obj';
 
@@ -40,6 +41,8 @@ export interface ExportOptions {
   materials: boolean;
   /** Feature planes, each its own object (their pictures glTF only). */
   features: boolean;
+  /** Sky surfaces, baked as seen from the middle of their room (glTF only). */
+  sky: boolean;
 }
 
 export const DEFAULT_EXPORT: ExportOptions = {
@@ -53,6 +56,7 @@ export const DEFAULT_EXPORT: ExportOptions = {
   scanTextures: true,
   materials: true,
   features: true,
+  sky: true,
 };
 
 /** Resolution of baked wall photos (px per metre), and their largest side. */
@@ -65,7 +69,7 @@ export interface ExportResult {
   data: ArrayBuffer | string;
   fileName: string;
   mime: string;
-  stats: { rooms: number; openings: number; objects: number; portals: number; photos: number; scanTextures: number; materials: number; features: number; triangles: number; points: number; bytes: number };
+  stats: { rooms: number; openings: number; objects: number; portals: number; photos: number; scanTextures: number; materials: number; features: number; sky: number; triangles: number; points: number; bytes: number };
   /** Problems that did not stop the export (e.g. a model that failed to load). */
   warnings: string[];
 }
@@ -108,6 +112,8 @@ export function buildExportScene(
   tiles: Map<string, THREE.Texture> = new Map(),
   /** Baked (straightened) pictures of the features, by feature id. */
   featureImages: Map<string, FeatureBake> = new Map(),
+  /** Sky surfaces with what they show, by room id. */
+  skyBakes: Map<string, Map<SkyPart, HTMLCanvasElement>> = new Map(),
 ): THREE.Scene {
   const scene = new THREE.Scene();
   scene.name = 'Scene';
@@ -124,6 +130,16 @@ export function buildExportScene(
       rooms: project.rooms.map((r) => r.id),
       portals: project.portals.map((x) => ({ id: x.id, a: x.a.roomId, b: x.b.roomId })),
     },
+    ...(project.sky
+      ? {
+          sky: {
+            panorama: project.sky.imageId ? project.sky.name || 'Sky' : null,
+            rotation: project.sky.rotation,
+            exposure: project.sky.exposure,
+            room: skyRoom(project)?.id ?? null,
+          },
+        }
+      : {}),
   };
   scene.add(root);
 
@@ -169,11 +185,14 @@ export function buildExportScene(
       scan: project.scans.find((s) => s.id === room.scanId)?.fileName ?? null,
       connectedTo: project.portals.flatMap((x) => (x.a.roomId === room.id ? [x.b.roomId] : x.b.roomId === room.id ? [x.a.roomId] : [])),
       colors: c, // sRGB hex
+      // The sky room: scenery built at 1 / scale, drawn around the world in play.
+      ...(skyRoom(project)?.id === room.id ? { skyRoom: { scale: project.sky?.scale ?? SKY_SCALE, groundHeight: round(project.sky?.height ?? 0) } } : {}),
     };
     for (const part of g.children) part.name = `${room.name} ${PART_NAMES[part.name] ?? part.name}`;
     if (opts.openingMarkers) addOpeningMarkers(g, room);
     addScanTextures(g, room, skins.get(room.id) ?? [], opts);
     if (tiles.size) addMaterials(g, project, room, shares.get(room.id), tiles, opts);
+    addSkySurfaces(g, room, skyBakes.get(room.id), opts);
     addWallPhotos(g, project, room, photos, shares.get(room.id));
     if (opts.features) for (const f of project.features ?? []) if (onWall(f) && f.host.roomId === room.id) addFeature(g, project, f, featureImages.get(f.id));
     root.add(g);
@@ -452,6 +471,41 @@ async function bakeFeatureImages(project: Project, opts: ExportOptions, warnings
 }
 
 /** Bake the tiles of the materials the export uses (JPEG, repeating). */
+/**
+ * A room's sky surfaces: each its own unlit mesh (KHR_materials_unlit) with
+ * the sky as seen from the middle of the room, since nothing outside the app
+ * looks the sky up by viewing direction.
+ */
+function addSkySurfaces(group: THREE.Group, room: Room, bakes: Map<SkyPart, HTMLCanvasElement> | undefined, opts: ExportOptions) {
+  if (!bakes) return;
+  for (const [p, canvas] of bakes) {
+    if (p.kind === 'ceiling' && !opts.ceilings) continue;
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.userData.mimeType = 'image/jpeg';
+    const label = p.kind === 'wall' ? `Wall ${p.wall! + 1}` : p.kind === 'floor' ? 'Floor' : 'Ceiling';
+    tex.name = `${room.name} ${label} Sky`;
+    const mat = new THREE.MeshBasicMaterial({ map: tex });
+    mat.name = tex.name;
+    const mesh = new THREE.Mesh(p.geometry, mat);
+    mesh.name = tex.name;
+    mesh.userData = { type: 'sky', surface: p.kind, ...(p.wall !== undefined ? { wall: p.wall } : {}) };
+    group.add(mesh);
+  }
+}
+
+/** What every sky surface shows, baked from the middle of its room. */
+async function bakeSky(project: Project, opts: ExportOptions): Promise<Map<string, Map<SkyPart, HTMLCanvasElement>>> {
+  const out = new Map<string, Map<SkyPart, HTMLCanvasElement>>();
+  if (!opts.sky || opts.format === 'obj') return out;
+  const shares = sharedWalls(project.rooms);
+  for (const room of project.rooms) {
+    const parts = roomSkyParts(room, shares.get(room.id));
+    if (parts.length) out.set(room.id, await bakeSkyParts(project, room, parts));
+  }
+  return out;
+}
+
 async function bakeTiles(project: Project, opts: ExportOptions, warnings: string[]): Promise<Map<string, THREE.Texture>> {
   const out = new Map<string, THREE.Texture>();
   if (!opts.materials || opts.format === 'obj') return out;
@@ -572,7 +626,9 @@ export async function exportProject(
   }
   const tiles = await bakeTiles(project, opts, warnings);
   const featureImages = await bakeFeatureImages(project, opts, warnings);
-  const scene = buildExportScene(project, opts, scanWorld, assets, photos, skins, tiles, featureImages);
+  const skyBakes = await bakeSky(project, opts);
+  if (skyBakes.size && project.sky?.imageId === undefined && project.sky) warnings.push('The sky surfaces show the plain painted sky: add a panorama for a real one.');
+  const scene = buildExportScene(project, opts, scanWorld, assets, photos, skins, tiles, featureImages, skyBakes);
   scene.updateMatrixWorld(true);
 
   let triangles = 0;
@@ -607,7 +663,7 @@ export async function exportProject(
     for (const t of tiles.values()) t.dispose();
     for (const t of featureImages.values()) (t.front?.dispose(), t.sides?.dispose(), t.normal?.dispose());
     scene.traverse((o) => {
-      if (o.userData.type === 'scanTexture') ((o as THREE.Mesh).material as THREE.MeshStandardMaterial).map?.dispose();
+      if (o.userData.type === 'scanTexture' || o.userData.type === 'sky') ((o as THREE.Mesh).material as THREE.MeshStandardMaterial).map?.dispose();
     });
     // Free generated geometry; model geometry is shared with the editor's scene.
     scene.traverse((o) => {
@@ -620,13 +676,14 @@ export async function exportProject(
 
   const bytes = typeof data === 'string' ? new Blob([data]).size : data.byteLength;
   const objects = project.objects.filter((o) => assets.has(o.assetId)).length;
-  let scanTextures = 0, materials = 0, features = 0;
+  let scanTextures = 0, materials = 0, features = 0, sky = 0;
   scene.traverse((o) => {
+    if (o.userData.type === 'sky') sky++;
     if (o.userData.type === 'feature') features++;
     if (o.userData.type === 'scanTexture') scanTextures++;
     if (o.userData.type === 'surfaceMaterial') materials++;
   });
-  return { data, fileName, mime, stats: { rooms: project.rooms.length, openings, objects, portals: project.portals.length, photos: photos.size, scanTextures, materials, features, triangles, points, bytes }, warnings };
+  return { data, fileName, mime, stats: { rooms: project.rooms.length, openings, objects, portals: project.portals.length, photos: photos.size, scanTextures, materials, features, sky, triangles, points, bytes }, warnings };
 }
 
 const round = (v: number) => Math.round(v * 1000) / 1000;
