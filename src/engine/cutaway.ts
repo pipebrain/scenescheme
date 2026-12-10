@@ -141,12 +141,14 @@ export class Cutaway {
   /**
    * Once a frame: decide which walls face `camera` (the camera is on their
    * outer side: they stand between it and their room) and redraw the mask if
-   * that changed. `active`: the 3D view (the plan, wall view and play keep
-   * every wall). `capped`: the stubs' lids show (the model is showing, and
-   * the section cut isn't lower).
+   * that changed. `active`: the 3D view or play's dollhouse camera (the plan,
+   * wall view and play's other cameras keep every wall). `capped`: the stubs'
+   * lids show (the model is showing, and the section cut isn't lower).
+   * `mode`: this frame's mode, when it isn't the user's (play's dollhouse
+   * camera never has the walls up).
    */
-  update(camera: THREE.Camera, active: boolean, capped = true) {
-    const on = active && this.mode !== 'up' && this.rooms.length > 0;
+  update(camera: THREE.Camera, active: boolean, capped = true, mode: WallsMode = this.mode) {
+    const on = active && mode !== 'up' && this.rooms.length > 0;
     const was = this.on.value;
     this.on.value = on ? 1 : 0;
     this.cap.visible = on && capped;
@@ -163,7 +165,7 @@ export class Cutaway {
       for (let i = 0; i < r.outline.length; i++) {
         const e = edge(r.outline, i);
         const facing =
-          this.mode === 'down' ||
+          mode === 'down' ||
           (ortho ? -(e.normal.x * fwd.x + e.normal.z * fwd.z) > 0.02 : e.normal.x * (cam.x - e.a.x) + e.normal.z * (cam.z - e.a.z) > 0);
         if (facing) cut.add(`${r.id}#${i}`);
       }

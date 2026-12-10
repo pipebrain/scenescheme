@@ -113,6 +113,13 @@
   const canRecord = Recorder.supported();
   let recording = $state(false);
   let recSeconds = $state(0);
+  /** The recording was started in play: stopping play stops it too (and saves it). */
+  let recordingInPlay = false;
+  /** The page is full screen (play's F, or the browser's own). */
+  let fullscreen = $state(false);
+  const canFullscreen = typeof document !== 'undefined' && !!document.fullscreenEnabled;
+  /** Play put the page full screen: stopping play leaves it. */
+  let fullscreenInPlay = false;
   let cutOn = $state(true);
   let cutHeight = $state(2.3);
   /** Dollhouse walls in the 3D view: all up, the ones facing you cut away, or all down to a stub. */
@@ -167,7 +174,13 @@
   const m = (v: number) => `${v.toFixed(2)} m`;
   const tick = () => new Promise((r) => requestAnimationFrame(() => r(null)));
 
+  const onFullscreen = () => {
+    fullscreen = !!document.fullscreenElement;
+    if (!fullscreen) fullscreenInPlay = false;
+  };
+
   onMount(() => {
+    document.addEventListener('fullscreenchange', onFullscreen);
     let saveTimer: ReturnType<typeof setTimeout> | undefined;
     const offCommit = store.onCommit((p) => {
       clearTimeout(saveTimer);
@@ -263,6 +276,7 @@
     })();
 
     return () => {
+      document.removeEventListener('fullscreenchange', onFullscreen);
       offCommit();
       editor?.dispose();
     };
@@ -707,6 +721,7 @@
       s.onState = (st) => (playState = st);
       s.onKey = (code) => {
         if (code === 'KeyV') toggleRecording();
+        else if (code === 'KeyF') toggleFullscreen();
       };
       s.onEnd = endPlay;
       play = s;
@@ -724,6 +739,9 @@
   function endPlay(result: PlayResult | null, quiet = false) {
     play = null;
     playState = null;
+    if (recording && recordingInPlay) void toggleRecording(); // saves it; its message replaces the one below
+    if (fullscreenInPlay && document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    fullscreenInPlay = false;
     if (result?.size) {
       store.set({
         ...store.project,
@@ -757,6 +775,7 @@
         return;
       }
       recording = true;
+      recordingInPlay = view === 'play';
       recSeconds = 0;
       const timer = setInterval(() => {
         if (!recorder.recording) clearInterval(timer);
@@ -773,6 +792,19 @@
     const stamp = new Date().toISOString().slice(0, 19).replace('T', ' ').replace(/:/g, '-');
     downloadFile(`${store.project.name || 'SceneScheme'} ${stamp}.${r.ext}`, r.blob, r.blob.type);
     status = `Saved a ${fmtTime(r.seconds)} video (${(r.blob.size / 1e6).toFixed(1)} MB, ${r.ext.toUpperCase()}).`;
+  }
+
+  /** Full screen on or off (F in play). Only from a click or key press: browsers refuse it otherwise. */
+  function toggleFullscreen() {
+    if (!canFullscreen) return;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => {});
+      return;
+    }
+    document.documentElement.requestFullscreen({ navigationUI: 'hide' }).then(
+      () => (fullscreenInPlay = view === 'play'),
+      (e: Error) => (error = `Could not go full screen: ${e.message}`),
+    );
   }
 
   const fmtTime = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
@@ -1438,10 +1470,13 @@
         state={playState}
         loading={playLoading}
         onStop={(keep) => play?.stop(keep)}
-        onCamera={() => play && playState && play.setCamera(playState.camera === 'first' ? 'third' : 'first')}
+        onCamera={() => play?.nextCamera()}
         onCapture={() => play?.capture()}
         recording={canRecord ? recording : null}
         onRecord={toggleRecording}
+        fullscreen={canFullscreen ? fullscreen : null}
+        onFullscreen={toggleFullscreen}
+        message={error}
         {scanLook}
         hasScan={scans.list.length > 0}
         canMesh={scans.list.some((s) => s.textured)}
@@ -1449,7 +1484,9 @@
       />
     {/if}
     {#if recording}
-      <div class="recbadge" aria-live="polite">● REC {fmtTime(recSeconds)}</div>
+      <button class="recbadge" onclick={toggleRecording} title="Stop recording and save the video{view === 'play' ? ' (V)' : ''}">
+        <span aria-live="polite">● REC {fmtTime(recSeconds)}</span> <span class="stop">■ Stop</span>
+      </button>
     {/if}
 
     <div class="corner">
@@ -1626,7 +1663,7 @@
           <dt><kbd>⌫</kbd></dt><dd>Delete</dd>
           <dt><kbd>⌘Z</kbd> <kbd>⇧⌘Z</kbd></dt><dd>Undo, redo</dd>
           <dt><kbd>Esc</kbd></dt><dd>Cancel, deselect (a wall: back to its room)</dd>
-          <dt><kbd>Enter</kbd></dt><dd>Play</dd>
+          <dt><kbd>Enter</kbd></dt><dd>Play (in play: <kbd>C</kbd> camera, <kbd>F</kbd> full screen, <kbd>V</kbd> record)</dd>
         </dl>
       </section>
     </div>

@@ -29,10 +29,15 @@ const JUMP = 4.0; // m/s up: ~0.8 m
 const GRAVITY = 9.81;
 const STEP = 1 / 60;
 const THIRD_DISTANCE = 3;
+const DOLL_DISTANCE = 7; // the dollhouse camera's default distance from the player
+const DOLL_MIN = 3;
+const DOLL_MAX = 18;
 const REACH = 2.5; // how far away you can push things
 const DEG = Math.PI / 180;
 
-export type CameraMode = 'first' | 'third';
+/** first: through the player's eyes. third: just behind them. doll: high up and back, walls cut away (a dollhouse). */
+export type CameraMode = 'first' | 'third' | 'doll';
+const NEXT_CAMERA: Record<CameraMode, CameraMode> = { first: 'third', third: 'doll', doll: 'first' };
 
 export interface PlayState {
   camera: CameraMode;
@@ -104,6 +109,7 @@ export class PlaySession {
   private liftoff = 0;
   private acc = 0;
   private cameraMode: CameraMode = 'first';
+  private dollDistance = DOLL_DISTANCE;
   private aim: { body: RAPIER.RigidBody; info: BodyInfo; point: RAPIER.Vector } | null = null;
   private lastState = 0;
   private offFrame: (() => void) | null = null;
@@ -134,6 +140,7 @@ export class PlaySession {
     this.input.stop();
     this.offFrame?.();
     this.viewer.scene.remove(this.avatar);
+    this.viewer.dollhouse = false;
     this.layer.freeze(false);
     this.world.free();
     this.onEnd(result);
@@ -276,20 +283,34 @@ export class PlaySession {
     this.input.onLockState = () => this.emit(true);
     this.input.onKey = (code) => {
       if (code === 'Space' && this.grounded) this.jumpQueued = true;
-      else if (code === 'KeyC') this.setCamera(this.cameraMode === 'first' ? 'third' : 'first');
+      else if (code === 'KeyC') this.nextCamera();
       else if (code === 'KeyR') this.respawn();
       else this.onKey(code);
+    };
+    this.input.onWheel = (dy) => {
+      if (this.cameraMode !== 'doll') return;
+      this.dollDistance = Math.max(DOLL_MIN, Math.min(DOLL_MAX, this.dollDistance * Math.exp(dy * 0.001)));
     };
     this.setCamera('first');
     this.offFrame = this.viewer.onFrame(() => this.frame());
   }
 
   setCamera(mode: CameraMode) {
+    const was = this.cameraMode;
     this.cameraMode = mode;
-    this.input.minPitch = mode === 'first' ? -1.45 : -1.2;
-    this.input.maxPitch = mode === 'first' ? 1.45 : 0.6;
-    this.input.pitch = Math.max(this.input.minPitch, Math.min(this.input.maxPitch, this.input.pitch));
+    // The dollhouse camera always looks down on the player (up to straight down, as near level as 17°).
+    const [min, max] = mode === 'first' ? [-1.45, 1.45] : mode === 'third' ? [-1.2, 0.6] : [-1.5, -0.3];
+    this.input.minPitch = min;
+    this.input.maxPitch = max;
+    if (mode === 'doll' && was !== 'doll') this.input.pitch = -0.75;
+    this.input.pitch = Math.max(min, Math.min(max, this.input.pitch));
+    this.viewer.dollhouse = mode === 'doll';
     this.emit(true);
+  }
+
+  /** First person, third person, dollhouse, round again (C). */
+  nextCamera() {
+    this.setCamera(NEXT_CAMERA[this.cameraMode]);
   }
 
   /** Ask for pointer lock again (after the browser refused or it was released). */
@@ -381,11 +402,19 @@ export class PlaySession {
       this.avatar.visible = false;
       return;
     }
-    // Third person: behind and above, pulled in so walls don't get between.
-    const target = { x: p.x, y: p.y + 0.6, z: p.z };
     const back = this.forward().negate();
-    const hit = this.world.castRay(new RAPIER.Ray(target, back), THIRD_DISTANCE, true, undefined, undefined, this.playerCollider);
-    const d = hit ? Math.max(0.3, hit.timeOfImpact - 0.2) : THIRD_DISTANCE;
+    let target: THREE.Vector3Like, d: number;
+    if (this.cameraMode === 'doll') {
+      // Dollhouse: high up and back, looking down on the player. Walls don't
+      // pull it in: the viewer cuts away the ones in front (and the ceilings).
+      target = { x: p.x, y: p.y + 0.3, z: p.z };
+      d = this.dollDistance;
+    } else {
+      // Third person: behind and above, pulled in so walls don't get between.
+      target = { x: p.x, y: p.y + 0.6, z: p.z };
+      const hit = this.world.castRay(new RAPIER.Ray(target, back), THIRD_DISTANCE, true, undefined, undefined, this.playerCollider);
+      d = hit ? Math.max(0.3, hit.timeOfImpact - 0.2) : THIRD_DISTANCE;
+    }
     cam.position.set(target.x + back.x * d, target.y + back.y * d, target.z + back.z * d);
     this.avatar.visible = d > 0.6;
     this.avatar.position.set(p.x, p.y, p.z);
@@ -394,10 +423,17 @@ export class PlaySession {
 
   /** What's in the middle of the view, within reach of the player. */
   private updateAim() {
-    const cam = this.viewer.perspective;
-    const dir = this.forward();
-    const origin = cam.position;
-    const extra = this.cameraMode === 'third' ? origin.distanceTo(this.player.translation() as THREE.Vector3Like) : 0;
+    let dir = this.forward();
+    let origin: THREE.Vector3Like = this.viewer.perspective.position;
+    let extra = this.cameraMode === 'third' ? this.viewer.perspective.position.distanceTo(this.player.translation() as THREE.Vector3Like) : 0;
+    if (this.cameraMode === 'doll') {
+      // Looking down from above, the middle of the view is the player: aim from
+      // the player's chest along the way they face instead.
+      const p = this.player.translation();
+      origin = { x: p.x, y: p.y + 0.2, z: p.z };
+      dir = new THREE.Vector3(dir.x, 0, dir.z).normalize();
+      extra = 0;
+    }
     const hit = this.world.castRay(new RAPIER.Ray(origin, dir), REACH + extra, true, undefined, undefined, this.playerCollider);
     const info = hit ? this.info.get(hit.collider.handle) : undefined;
     const body = info ? this.bodies.get(info.id) : undefined;

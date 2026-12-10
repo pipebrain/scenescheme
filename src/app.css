@@ -233,7 +233,11 @@ button.active kbd { color: inherit; border-color: currentColor; opacity: 0.8; }
 .missingnotice .x { border: 0; padding: 2px 8px; min-height: 28px; color: var(--md-sys-color-inverse-on-surface); }
 .panel.dim { opacity: 0.45; }
 .primary kbd { color: inherit; border-color: currentColor; background: transparent; opacity: 0.7; }
-.recbadge { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); background: var(--md-sys-color-error-container); color: var(--md-sys-color-on-error-container); padding: 4px 12px; border-radius: var(--md-sys-shape-corner-full); font-weight: 600; font-variant-numeric: tabular-nums; pointer-events: none; }
+.recbadge { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 5; display: flex; gap: 8px; align-items: center; background: var(--md-sys-color-error-container); color: var(--md-sys-color-on-error-container); border: 0; padding: 4px 12px; border-radius: var(--md-sys-shape-corner-full); font: inherit; font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; }
+.recbadge .stop { font-weight: 500; opacity: 0.8; }
+.recbadge:hover .stop { opacity: 1; text-decoration: underline; }
+/* In play the play bar has the top. */
+.app.playing .recbadge { top: auto; bottom: 12px; left: 12px; transform: none; }
 
 .addmenu {
   position: absolute;
@@ -273,7 +277,9 @@ li > button.active { color: var(--selected-fg); }
   grid-template-rows: auto minmax(0, 1fr) 28px;
   height: 100%;
 }
-.app.playing .outliner, .app.playing .inspector, .app.playing .topbar { opacity: 0.45; }
+/* Play takes the whole window: the view alone (F makes it the whole screen). */
+.app.playing .outliner, .app.playing .inspector, .app.playing .topbar, .app.playing .statusbar { display: none; }
+.app.playing .stage { grid-row: 1 / -1; grid-column: 1 / -1; }
 
 .topbar {
   grid-column: 1 / -1;

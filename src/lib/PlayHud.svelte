@@ -17,11 +17,23 @@
     /** A mesh scan is loaded (the textured mesh can show). */
     canMesh: boolean;
     onScanLook: (look: ScanLook) => void;
+    /** Null where the page can't go full screen. */
+    fullscreen: boolean | null;
+    onFullscreen: () => void;
+    /** An error to show (the status bar is hidden in play). */
+    message: string;
   }
-  let { state, loading, onStop, onCamera, onCapture, recording, onRecord, scanLook, hasScan, canMesh, onScanLook }: Props = $props();
+  let { state, loading, onStop, onCamera, onCapture, recording, onRecord, scanLook, hasScan, canMesh, onScanLook, fullscreen, onFullscreen, message }: Props =
+    $props();
+
+  /** The camera button says which camera comes next. */
+  const NEXT = { first: '3rd person', third: 'Dollhouse', doll: '1st person' } as const;
+  const doll = $derived(state?.camera === 'doll');
 </script>
 
-<div class="crosshair" class:on={!!state?.aim} aria-hidden="true"></div>
+{#if !doll}
+  <div class="crosshair" class:on={!!state?.aim} aria-hidden="true"></div>
+{/if}
 
 {#if state?.aim}
   <div class="aim">
@@ -56,14 +68,20 @@
           <option value="hidden">Scan: hidden</option>
         </select>
       {/if}
-      <button onclick={onCamera} title="Switch camera (C)">{state?.camera === 'third' ? '1st person' : '3rd person'} <kbd>C</kbd></button>
+      <button onclick={onCamera} title="Switch camera: 1st person, 3rd person, dollhouse (C)">{NEXT[state?.camera ?? 'first']} <kbd>C</kbd></button>
+      {#if fullscreen !== null}
+        <button onclick={onFullscreen} title={fullscreen ? 'Leave full screen (F or Esc)' : 'Fill the whole screen (F)'}>{fullscreen ? 'Exit full screen' : 'Full screen'} <kbd>F</kbd></button>
+      {/if}
       <button onclick={() => onStop(false)} title="Stop and put every model back (Esc)">Stop <kbd>Esc</kbd></button>
       <button class="primary" onclick={() => onStop(true)} title="Stop and keep where the models ended up; undoable (Enter)">Keep <kbd>Enter</kbd></button>
     </div>
     <div class="keys">
-      <kbd>W A S D</kbd> move · <kbd>Shift</kbd> run · <kbd>Space</kbd> jump · {state?.locked ? 'move the mouse' : 'drag'} to look · click to push ·
-      <kbd>R</kbd> respawn
+      <kbd>W A S D</kbd> move · <kbd>Shift</kbd> run · <kbd>Space</kbd> jump · {state?.locked ? 'move the mouse' : 'drag'} to {doll ? 'turn' : 'look'} ·
+      {doll ? 'scroll to zoom · click to push what’s in front' : 'click to push'} · <kbd>R</kbd> respawn
     </div>
+    {#if message}
+      <div class="message" role="alert">{message}</div>
+    {/if}
   {/if}
 </div>
 
@@ -129,6 +147,12 @@
   }
   .rec {
     color: var(--danger);
+  }
+  .message {
+    color: var(--danger);
+    font-size: 12px;
+    max-width: 60ch;
+    text-align: center;
   }
   .keys {
     color: var(--text);

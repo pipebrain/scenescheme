@@ -29,6 +29,12 @@
   adjustable and its top is filled dark. Photos, scan textures, materials, glass, features and
   the scan's points on a cut wall go with it, and clicks go through what's cut away.
 - Walls above the section cut no longer cast shadows.
+- **Dollhouse camera in play:** `C` now goes first person → third person → *Dollhouse*, high up
+  and back with the walls in front cut away. The wheel zooms it.
+- Play fills the window (the panels hide), and *Full screen* / `F` fills the screen.
+- Fixed: a recording started in play kept running after play stopped, with no key to stop it
+  (`V` is the Select tool outside play). Stopping play now stops and saves it, and the *REC*
+  badge is a stop button.
 - **Paint tool** (`B`): point at a wall, floor or ceiling to see the paint on it, click to paint;
   `Shift` for every wall, `Alt` to pick up a surface's paint. Swatches: the project's colours,
   more colours, any colour, the sky, the tiling materials, and the room's own.

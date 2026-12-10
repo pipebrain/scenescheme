@@ -121,6 +121,8 @@ export class Viewer {
   private cutY = uniform(1e9);
   /** Dollhouse walls: walls facing the camera drop to a stub (see cutaway.ts). */
   readonly cutaway = new Cutaway();
+  /** Play's dollhouse camera is on: walls are cut away in play too (down if the 3D view has them down, else cutaway). */
+  dollhouse = false;
   private grid: THREE.GridHelper;
 
   private modelRoot = new THREE.Group();
@@ -1343,7 +1345,13 @@ export class Viewer {
     }
     for (const fn of this.frameCallbacks) fn();
     const cam = this.camera;
-    this.cutaway.update(cam, this.view === 'orbit', this.modelRoot.visible && (this.cutY.value as number) > (this.cutaway.stub.value as number));
+    const doll = this.view === 'play' && this.dollhouse;
+    this.cutaway.update(
+      cam,
+      this.view === 'orbit' || doll,
+      this.modelRoot.visible && (this.cutY.value as number) > (this.cutaway.stub.value as number),
+      doll && this.cutaway.mode !== 'down' ? 'cutaway' : this.cutaway.mode,
+    );
     this.orthoPointScale.value = !(cam as THREE.OrthographicCamera).isOrthographicCamera
       ? 1
       : cam === this.orthoUser

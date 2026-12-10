@@ -21,6 +21,8 @@ export class PlayInput {
   onKeep: () => void = () => {};
   /** Other keys pressed once (C camera, R respawn). */
   onKey: (code: string) => void = () => {};
+  /** The mouse wheel turned (positive: towards you, i.e. zoom out). */
+  onWheel: (dy: number) => void = () => {};
 
   /** The page can't have pointer lock at all (some embedded browsers): only drag-to-look. */
   lockUnavailable = false;
@@ -32,6 +34,8 @@ export class PlayInput {
   private dragMoved = 0;
   private hadLock = false;
   private active = false;
+  /** When the page last went in or out of full screen (ms). */
+  private fullscreenAt = -1e9;
 
   constructor(private dom: HTMLElement) {}
 
@@ -53,7 +57,9 @@ export class PlayInput {
     this.dom.addEventListener('pointermove', this.onMove);
     this.dom.addEventListener('pointerup', this.onUp);
     this.dom.addEventListener('pointercancel', this.onUp);
+    this.dom.addEventListener('wheel', this.onWheelEvent, { passive: false });
     document.addEventListener('pointerlockchange', this.onLockChange);
+    document.addEventListener('fullscreenchange', this.onFullscreen);
     window.addEventListener('keydown', this.onKeyDown, true);
     window.addEventListener('keyup', this.onKeyUp, true);
     window.addEventListener('blur', this.onBlur);
@@ -68,7 +74,9 @@ export class PlayInput {
     this.dom.removeEventListener('pointermove', this.onMove);
     this.dom.removeEventListener('pointerup', this.onUp);
     this.dom.removeEventListener('pointercancel', this.onUp);
+    this.dom.removeEventListener('wheel', this.onWheelEvent);
     document.removeEventListener('pointerlockchange', this.onLockChange);
+    document.removeEventListener('fullscreenchange', this.onFullscreen);
     window.removeEventListener('keydown', this.onKeyDown, true);
     window.removeEventListener('keyup', this.onKeyUp, true);
     window.removeEventListener('blur', this.onBlur);
@@ -127,11 +135,29 @@ export class PlayInput {
     this.dragging = false;
   };
 
+  private onWheelEvent = (e: WheelEvent) => {
+    e.preventDefault();
+    // Lines (Firefox) and pages count as rough pixel amounts.
+    this.onWheel(e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1));
+  };
+
   private onLockChange = () => {
     this.onLockState();
     if (this.locked) this.hadLock = true;
-    // The browser releases pointer lock on Esc: treat that as stopping.
-    else if (this.active && this.hadLock) this.onExit();
+    // The browser releases pointer lock on Esc: treat that as stopping. But
+    // not when going in or out of full screen, which can release it too (Esc
+    // in full screen leaves full screen first; a second Esc stops).
+    // The two events come in either order, so decide a moment later.
+    else if (this.active && this.hadLock) {
+      const at = performance.now();
+      setTimeout(() => {
+        if (this.active && !this.locked && Math.abs(this.fullscreenAt - at) > 500) this.onExit();
+      }, 250);
+    }
+  };
+
+  private onFullscreen = () => {
+    this.fullscreenAt = performance.now();
   };
 
   private onKeyDown = (e: KeyboardEvent) => {

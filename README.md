@@ -50,8 +50,9 @@ Laid out like Blender, in five steps from scan to export:
   goes with it: photos, scan textures, materials, sky surfaces, windows, features standing out
   from it, and the scan's points near it, while furniture in the room stays. Stubs get a dark
   top, as cut walls do in an architectural section, open at doorways. What's cut away can't be
-  clicked, so a click goes through to the floor or the wall behind. 3D view only: the plan, the
-  wall view and play keep every wall, and the export is unchanged
+  clicked, so a click goes through to the floor or the wall behind. The 3D view and play's
+  dollhouse camera only: the plan, the wall view and play's other cameras keep every wall, and
+  the export is unchanged
 - `?` lists the keys
 
 ## Status
@@ -135,8 +136,13 @@ squared to its walls with the floor at y = 0; dollhouse section cut; orbit view.
   ([Rapier](https://rapier.rs)): walls, ceilings and window glass are solid, doorways are real
   openings, so you can walk from room to room
 - A 1.7 m capsule player with Rapier's character controller: climbs low steps, slides along walls,
-  jumps; first person at eye height (1.6 m) or third person (`C`) with the camera pulled in so walls
-  don't block the view
+  jumps. `C` switches camera: first person at eye height (1.6 m), third person with the camera
+  pulled in so walls don't block the view, and *Dollhouse*: high up and back looking down on the
+  player, with the walls in front cut away and the ceilings gone (Walls down if the 3D view has
+  them down). The mouse turns it around the player, the wheel zooms, and a click pushes what's in
+  front of the player
+- Play fills the window (the panels hide); *Full screen* or `F` fills the whole screen, and
+  stopping play leaves it. In full screen `Esc` leaves full screen first, then stops
 - Models are dynamic convex hulls: walk into them or click to push them; light things fly, heavy
   ones barely budge. The crosshair names what you're aiming at and its mass
 - Mass is estimated from the kind of model and its size (sofa ≈ 39 kg, coffee table ≈ 25 kg,
@@ -160,7 +166,8 @@ squared to its walls with the floor at y = 0; dollhouse section cut; orbit view.
   gloss, and tone mapping so bright walls don't clip to white. *View › Shadows* turns them off on
   slow machines
 - Video recording: *View › Record a video…*, or *● Record* / `V` in play mode, records the 3D view
-  (not the panels) and saves an MP4 when you stop (WebM in browsers that can't record MP4)
+  (not the panels) and saves an MP4 when you stop (WebM in browsers that can't record MP4). The
+  *REC* badge stops it too; a recording started in play stops and saves when play does
 - Mesh scans: `.glb` / `.gltf` exports (textured meshes, as most LiDAR apps produce) load as scans
   too. The mesh is turned into an even point cloud coloured from its textures, so analysis, *Auto
   room* and *From scan* colours work the same as with PLY. A small `.glb` dropped on the page is
